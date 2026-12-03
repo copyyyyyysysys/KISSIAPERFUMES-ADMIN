@@ -1,0 +1,14 @@
+name = "kissia-api"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kissia-db"
+database_id = "de990562-4f63-41f0-9fb7-e8cf63bdbbfb"
+
+[vars]
+CATALOG_ORIGIN = "https://kissiaperfumes.pages.dev"
+ADMIN_ORIGIN = "https://kissiaperfumes-admin.pages.dev"
+WHATSAPP_URL = "https://wa.me/559784251653"

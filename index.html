@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <title>Admin · Kissia Perfumes</title>
+    <link rel="icon" type="image/webp" href="/logo-kissia-sm.webp" />
+  </head>
+  <body>
+    <!-- Tela de Login Obrigatório -->
+    <main id="login-screen" class="login-screen">
+      <section class="login-card reveal-admin">
+        <div class="login-brand">
+          <img
+            src="/logo-kissia-sm.webp"
+            alt="Logo Kissia Perfumes"
+            width="64"
+            height="64"
+            class="brand-bubble"
+          />
+          <div>
+            <p class="eyebrow">Painel Administrativo</p>
+            <h1>Kissia Perfumes</h1>
+          </div>
+        </div>
+
+        <form id="login-form" class="admin-form">
+          <div class="field-group">
+            <label for="login-email">E-mail administrativo</label>
+            <input type="email" id="login-email" required autocomplete="username" placeholder="E-mail configurado no Cloudflare" />
+          </div>
+
+          <div class="field-group">
+            <label for="login-password">Senha</label>
+            <input type="password" id="login-password" required autocomplete="current-password" placeholder="Sua senha de acesso" />
+          </div>
+
+          <div id="turnstile-container" class="turnstile-box"></div>
+
+          <p id="login-error" class="form-error" role="alert" hidden></p>
+
+          <button type="submit" class="btn-shiny btn-full" id="login-submit-btn">
+            <span>Entrar no painel</span>
+          </button>
+        </form>
+      </section>
+    </main>
+
+    <!-- Dashboard com Menu Lateral -->
+    <div id="dashboard-shell" class="dashboard-shell" hidden>
+      <header class="mobile-topbar">
+        <button type="button" class="icon-btn" id="sidebar-toggle-btn" aria-label="Abrir menu lateral">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
+        <span class="topbar-title">Kissia Perfumes · Admin</span>
+        <button type="button" class="btn-outline btn-compact" id="mobile-logout-btn">Sair</button>
+      </header>
+
+      <aside class="sidebar" id="admin-sidebar">
+        <div class="sidebar-brand">
+          <img src="/logo-kissia-sm.webp" alt="Logo Kissia Perfumes" width="46" height="46" class="brand-bubble" />
+          <div>
+            <strong>Kissia Perfumes</strong>
+            <span>Gestão do Catálogo</span>
+          </div>
+        </div>
+
+        <nav class="sidebar-nav" aria-label="Menu do painel">
+          <button type="button" class="nav-item is-active" data-view="catalog">Peças por Categoria</button>
+          <button type="button" class="nav-item" data-view="product-form">Cadastrar / Editar Peça</button>
+          <button type="button" class="nav-item" data-view="categories">Categorias</button>
+          <button type="button" class="nav-item" data-view="security">Senha e Frete</button>
+        </nav>
+
+        <div class="sidebar-footer">
+          <p id="admin-email-badge" class="admin-user-label"></p>
+          <button type="button" class="btn-outline btn-full" id="logout-btn">Encerrar sessão</button>
+        </div>
+      </aside>
+
+      <div class="sidebar-overlay" id="sidebar-overlay" hidden></div>
+
+      <main class="dashboard-main">
+        <div id="status-banner" class="status-banner" hidden></div>
+
+        <!-- View: Catálogo por Categorias -->
+        <section id="view-catalog" class="admin-view">
+          <div class="view-header">
+            <div>
+              <h2>Peças por Categoria</h2>
+              <p>Ative, desative, edite fotos WebP ou exclua com confirmação dupla.</p>
+            </div>
+            <button type="button" class="btn-shiny" id="go-new-product-btn">
+              <span>Nova peça</span>
+            </button>
+          </div>
+
+          <div id="admin-categories-list" class="admin-categories-list"></div>
+        </section>
+
+        <!-- View: Cadastro / Edição de Produto -->
+        <section id="view-product-form" class="admin-view" hidden>
+          <div class="view-header">
+            <div>
+              <h2 id="product-form-title">Cadastrar Novo Perfume</h2>
+              <p>Todos os preços, pesos e dimensões são validados no servidor para o cálculo dos Correios.</p>
+            </div>
+          </div>
+
+          <form id="product-form" class="admin-form panel-box">
+            <input type="hidden" id="prod-id" />
+            <div class="form-grid-2">
+              <div class="field-group">
+                <label for="prod-name">Nome do perfume</label>
+                <input type="text" id="prod-name" required maxlength="120" placeholder="Ex.: Sauvage Elixir" />
+              </div>
+              <div class="field-group">
+                <label for="prod-brand">Marca</label>
+                <input type="text" id="prod-brand" required maxlength="80" placeholder="Ex.: Dior" />
+              </div>
+              <div class="field-group">
+                <label for="prod-category">Categoria</label>
+                <select id="prod-category" required></select>
+              </div>
+              <div class="field-group">
+                <label for="prod-price">Preço (R$)</label>
+                <input type="text" id="prod-price" required inputmode="decimal" placeholder="Ex.: 599,90" />
+              </div>
+              <div class="field-group">
+                <label for="prod-sizes">Tamanhos disponíveis (separados por vírgula)</label>
+                <input type="text" id="prod-sizes" required placeholder="Ex.: 60ml, 100ml" />
+              </div>
+              <div class="field-group">
+                <label for="prod-weight">Peso para envio (gramas)</label>
+                <input type="number" id="prod-weight" min="0" max="30000" required value="450" />
+              </div>
+              <div class="field-group">
+                <label for="prod-length">Comprimento da caixa (cm)</label>
+                <input type="number" id="prod-length" min="0" max="150" required value="18" />
+              </div>
+              <div class="field-group">
+                <label for="prod-width">Largura da caixa (cm)</label>
+                <input type="number" id="prod-width" min="0" max="150" required value="14" />
+              </div>
+              <div class="field-group">
+                <label for="prod-height">Altura da caixa (cm)</label>
+                <input type="number" id="prod-height" min="0" max="150" required value="10" />
+              </div>
+              <div class="field-group">
+                <label for="prod-active">Exibição no catálogo</label>
+                <select id="prod-active">
+                  <option value="true">Ativo (visível no catálogo)</option>
+                  <option value="false">Inativo (oculto sem apagar)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label for="prod-description">Descrição curta</label>
+              <textarea id="prod-description" rows="3" maxlength="400" placeholder="Notas olfativas ou resumo curto do frasco"></textarea>
+            </div>
+
+            <div class="field-group">
+              <label for="prod-photo-input">Fotos (JPG, PNG, WebP ou HEIC do iPhone — convertidas para WebP 3:4 até 800 KB sem EXIF)</label>
+              <input type="file" id="prod-photo-input" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple />
+              <div id="photo-conversion-info" class="conversion-info"></div>
+              <div id="photo-preview-grid" class="photo-preview-grid"></div>
+            </div>
+
+            <p id="product-form-error" class="form-error" role="alert" hidden></p>
+
+            <div class="form-actions-row">
+              <button type="submit" class="btn-shiny" id="save-product-btn">
+                <span>Salvar peça</span>
+              </button>
+              <button type="button" class="btn-outline" id="cancel-product-btn">Cancelar</button>
+            </div>
+          </form>
+        </section>
+
+        <!-- View: Categorias -->
+        <section id="view-categories" class="admin-view" hidden>
+          <div class="view-header">
+            <div>
+              <h2>Categorias do Catálogo</h2>
+              <p>Organize as faixas horizontais exibidas no catálogo público.</p>
+            </div>
+          </div>
+
+          <form id="category-form" class="admin-form panel-box">
+            <div class="form-grid-2">
+              <div class="field-group">
+                <label for="cat-name">Nome da categoria</label>
+                <input type="text" id="cat-name" required maxlength="60" placeholder="Ex.: Importados Femininos" />
+              </div>
+              <div class="field-group">
+                <label for="cat-subtitle">Subtítulo (centralizado no catálogo)</label>
+                <input type="text" id="cat-subtitle" maxlength="140" placeholder="Ex.: Fragrâncias marcantes para todas as ocasiões" />
+              </div>
+            </div>
+            <button type="submit" class="btn-shiny"><span>Criar categoria</span></button>
+          </form>
+
+          <div id="categories-table-wrap" class="categories-cards"></div>
+        </section>
+
+        <!-- View: Segurança & Frete -->
+        <section id="view-security" class="admin-view" hidden>
+          <div class="view-header">
+            <div>
+              <h2>Segurança e Configurações</h2>
+              <p>Senha definitiva salva exclusivamente em hash Argon2id no banco D1.</p>
+            </div>
+          </div>
+
+          <div class="panel-box" id="shipping-status-card"></div>
+
+          <form id="password-form" class="admin-form panel-box">
+            <h3>Alterar senha do administrador</h3>
+            <div class="form-grid-2">
+              <div class="field-group">
+                <label for="pwd-current">Senha atual</label>
+                <input type="password" id="pwd-current" required />
+              </div>
+              <div class="field-group">
+                <label for="pwd-new">Nova senha definitiva (mínimo 10 caracteres)</label>
+                <input type="password" id="pwd-new" required minlength="10" />
+              </div>
+            </div>
+            <p id="pwd-msg" class="conversion-info"></p>
+            <button type="submit" class="btn-shiny"><span>Atualizar senha Argon2id</span></button>
+          </form>
+        </section>
+      </main>
+    </div>
+
+    <!-- Modal de Confirmação Dupla para Exclusão -->
+    <div id="delete-modal" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-panel">
+        <h3>Confirmar exclusão permanente</h3>
+        <p id="delete-modal-desc"></p>
+        <div class="field-group">
+          <label for="delete-confirm-input">Digite o nome exato do perfume para confirmar:</label>
+          <input type="text" id="delete-confirm-input" autocomplete="off" />
+        </div>
+        <p id="delete-modal-error" class="form-error" hidden></p>
+        <div class="form-actions-row">
+          <button type="button" class="btn-shiny" id="delete-confirm-btn"><span>Apagar definitivamente</span></button>
+          <button type="button" class="btn-outline" id="delete-cancel-btn">Cancelar</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
