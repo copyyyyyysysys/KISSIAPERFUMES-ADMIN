@@ -63,8 +63,10 @@ function parseCookies(header: string | null): Record<string, string> {
 
 function isAllowedOrigin(origin: string | null, env: Env, allowAdmin: boolean, allowCatalog: boolean): string | null {
   if (!origin) return null;
-  if (allowCatalog && origin === env.CATALOG_ORIGIN) return origin;
-  if (allowAdmin && origin === env.ADMIN_ORIGIN) return origin;
+  const catalogOrigin = env.CATALOG_ORIGIN || 'https://kissiaperfumes.pages.dev';
+  const adminOrigin = env.ADMIN_ORIGIN || 'https://kissiaperfumes-admin.pages.dev';
+  if (allowCatalog && origin === catalogOrigin) return origin;
+  if (allowAdmin && origin === adminOrigin) return origin;
   return null;
 }
 
@@ -209,7 +211,8 @@ async function requireAdminWrite(
   }
 
   const origin = request.headers.get('Origin');
-  if (origin && origin !== env.ADMIN_ORIGIN && !origin.endsWith('.pages.dev')) {
+  const adminOrigin = env.ADMIN_ORIGIN || 'https://kissiaperfumes-admin.pages.dev';
+  if (origin && origin !== adminOrigin && !origin.endsWith('.pages.dev')) {
     return jsonResponse({ error: 'Origem não permitida.' }, 403, request, env, { allowAdmin: true });
   }
 
@@ -551,17 +554,21 @@ export default {
           return jsonResponse({ error: 'Credenciais inválidas.' }, 400, request, env, { allowAdmin: true });
         }
 
+        const normalizedEmail = parsed.data.email.toLowerCase();
+        const configuredEmail = (env.ADMIN_EMAIL || '').trim().toLowerCase();
+        const hasTurnstileKeys = Boolean(
+          (env.TURNSTILE_SECRET_KEY || '').trim() && (env.TURNSTILE_SITE_KEY || '').trim()
+        );
+
+        if (!configuredEmail || !hasTurnstileKeys) {
+          return jsonResponse({ error: 'Autenticação indisponível no momento.' }, 503, request, env, {
+            allowAdmin: true,
+          });
+        }
+
         const turnstileOk = await verifyTurnstile(env, parsed.data.turnstileToken, ip);
         if (!turnstileOk) {
           return jsonResponse({ error: 'Verificação de segurança falhou.' }, 403, request, env, { allowAdmin: true });
-        }
-
-        const normalizedEmail = parsed.data.email.toLowerCase();
-        const configuredEmail = (env.ADMIN_EMAIL || '').trim().toLowerCase();
-        if (!configuredEmail) {
-          return jsonResponse({ error: 'Acesso administrativo ainda não configurado.' }, 503, request, env, {
-            allowAdmin: true,
-          });
         }
 
         const now = Date.now();
@@ -571,14 +578,23 @@ export default {
           .first<AdminUserRow>();
 
         // First-time bootstrap from Cloudflare secrets without ever storing plaintext
-        if (!user && normalizedEmail === configuredEmail && env.ADMIN_INITIAL_PASSWORD) {
-          const matchesInitial = await constantTimeEqual(parsed.data.password, env.ADMIN_INITIAL_PASSWORD);
+        if (!user) {
+          const initialSecret = env.ADMIN_SENHA_INICIAL || '';
+          if (!initialSecret) {
+            return jsonResponse({ error: 'Autenticação indisponível no momento.' }, 503, request, env, {
+              allowAdmin: true,
+            });
+          }
+          if (normalizedEmail !== configuredEmail) {
+            return jsonResponse({ error: 'E-mail ou senha inválidos.' }, 401, request, env, { allowAdmin: true });
+          }
+          const matchesInitial = await constantTimeEqual(parsed.data.password, initialSecret);
           if (!matchesInitial) {
             await checkRateLimit(env.DB, `login_fail:${normalizedEmail}`, 5, 15 * 60_000);
             return jsonResponse({ error: 'E-mail ou senha inválidos.' }, 401, request, env, { allowAdmin: true });
           }
 
-          const initialHash = await hashPasswordArgon2id(env.ADMIN_INITIAL_PASSWORD);
+          const initialHash = await hashPasswordArgon2id(initialSecret);
           const newUserId = `adm-${randomHex(8)}`;
           await env.DB
             .prepare(

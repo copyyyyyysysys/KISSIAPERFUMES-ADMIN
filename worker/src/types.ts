@@ -1,10 +1,10 @@
 export interface Env {
   DB: D1Database;
-  CATALOG_ORIGIN: string;
-  ADMIN_ORIGIN: string;
-  WHATSAPP_URL: string;
+  CATALOG_ORIGIN?: string;
+  ADMIN_ORIGIN?: string;
+  WHATSAPP_URL?: string;
   ADMIN_EMAIL?: string;
-  ADMIN_INITIAL_PASSWORD?: string;
+  ADMIN_SENHA_INICIAL?: string;
   CEP_ORIGEM?: string;
   TURNSTILE_SECRET_KEY?: string;
   TURNSTILE_SITE_KEY?: string;

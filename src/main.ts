@@ -1,7 +1,7 @@
-import '@fontsource/cormorant-garamond/600.css';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
 import '@fontsource/inter/600.css';
+import '@fontsource/inter/700.css';
 import gsap from 'gsap';
 import Lenis from 'lenis';
 import './styles.css';
@@ -240,9 +240,9 @@ function renderAdminCatalog(originConfigured: boolean): void {
 
   if (shipStatus) {
     shipStatus.innerHTML = `
-      <h3 style="margin-top:0;">Status dos Correios</h3>
-      <p style="margin:0;">
-        CEP de origem (variável secreta <code>CEP_ORIGEM</code>):
+      <h3>Status dos Correios</h3>
+      <p style="margin:0;text-align:center;color:var(--white-soft);">
+        CEP de origem (variável <code>CEP_ORIGEM</code>):
         <strong>${originConfigured ? 'Configurado no Cloudflare' : 'Pendente de configuração pelo dono'}</strong>
       </p>
     `;
