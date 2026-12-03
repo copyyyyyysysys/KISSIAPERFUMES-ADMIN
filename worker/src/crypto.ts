@@ -1,4 +1,4 @@
-import { argon2id, argon2Verify } from 'hash-wasm';
+import { encodeArgon2id, verifyArgon2id } from './argon2id';
 
 const encoder = new TextEncoder();
 
@@ -28,22 +28,12 @@ export async function constantTimeEqual(a: string, b: string): Promise<boolean> 
 }
 
 export async function hashPasswordArgon2id(password: string): Promise<string> {
-  const salt = new Uint8Array(16);
-  crypto.getRandomValues(salt);
-  return argon2id({
-    password,
-    salt,
-    parallelism: 1,
-    iterations: 2,
-    memorySize: 4096,
-    hashLength: 32,
-    outputType: 'encoded',
-  });
+  return encodeArgon2id(password);
 }
 
 export async function verifyPasswordArgon2id(password: string, encodedHash: string): Promise<boolean> {
   try {
-    return await argon2Verify({ password, hash: encodedHash });
+    return await verifyArgon2id(password, encodedHash);
   } catch {
     return false;
   }

@@ -595,19 +595,19 @@ export default {
           .prepare('SELECT COUNT(*) as total FROM admin_users')
           .first<{ total: number }>();
         if ((countRow?.total || 0) > 0) {
-          return jsonResponse({ error: 'Operação não permitida.' }, 403, request, env, { allowAdmin: true });
+          return jsonResponse({ error: 'Não foi possível concluir a solicitação.' }, 403, request, env, {
+            allowAdmin: true,
+          });
         }
 
         const raw = await parseJsonBody(request);
         const parsed = SetupSchema.safeParse(raw);
         if (!parsed.success) {
-          return jsonResponse(
-            { error: 'Informe um e-mail válido e senha com no mínimo 12 caracteres (letras, números e símbolos).' },
-            400,
-            request,
-            env,
-            { allowAdmin: true }
-          );
+          const confirmMismatch = parsed.error.issues.some((i) => i.path.includes('confirmPassword'));
+          const msg = confirmMismatch
+            ? 'As senhas não conferem.'
+            : 'A senha precisa ter 12 caracteres, com letras, números e símbolos.';
+          return jsonResponse({ error: msg }, 400, request, env, { allowAdmin: true });
         }
 
         const normalizedEmail = parsed.data.email.toLowerCase();
@@ -627,7 +627,9 @@ export default {
           .run();
 
         if (!insertRes.meta.changes) {
-          return jsonResponse({ error: 'Operação não permitida.' }, 403, request, env, { allowAdmin: true });
+          return jsonResponse({ error: 'Não foi possível concluir a solicitação.' }, 403, request, env, {
+            allowAdmin: true,
+          });
         }
 
         const { rawToken, csrfToken } = await createUserSession(env.DB, newUserId);
@@ -1133,8 +1135,10 @@ export default {
         allowCatalog: !isAdminOrAuth,
         allowAdmin: isAdminOrAuth,
       });
-    } catch {
-      return jsonResponse({ error: 'Erro ao processar solicitação.' }, 500, request, env, {
+    } catch (err) {
+      const errMsg = err instanceof Error ? `${err.name}: ${err.message}` : 'Unknown error';
+      console.error('worker_unhandled_error', { path, method, error: errMsg });
+      return jsonResponse({ error: 'Não foi possível criar a conta agora. Tente novamente em instantes.' }, 500, request, env, {
         allowCatalog: !isAdminOrAuth,
         allowAdmin: isAdminOrAuth,
       });

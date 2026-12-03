@@ -15,7 +15,7 @@ export const SetupSchema = z
   .object({
     email: z.string().trim().email().max(180),
     password: StrongPasswordSchema,
-    confirmPassword: z.string().min(12).max(200),
+    confirmPassword: z.string().min(1).max(200),
   })
   .strict()
   .refine((d) => d.password === d.confirmPassword, {
