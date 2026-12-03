@@ -293,7 +293,7 @@ async function loadProductsWithImages(db: D1Database, onlyActive: boolean) {
     products: productsByCategory.get(c.id) || [],
   }));
 
-  return onlyActive ? categories.filter((c) => c.products.length > 0) : categories;
+  return categories;
 }
 
 async function parseJsonBody(request: Request): Promise<unknown> {
