@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS categories (
   slug TEXT NOT NULL UNIQUE,
   subtitle TEXT NOT NULL DEFAULT '',
   sort_order INTEGER NOT NULL DEFAULT 0,
+  is_featured INTEGER NOT NULL DEFAULT 0,
   active INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -15,7 +16,10 @@ CREATE TABLE IF NOT EXISTS products (
   name TEXT NOT NULL,
   brand TEXT NOT NULL,
   price_cents INTEGER NOT NULL,
+  size_type TEXT NOT NULL DEFAULT 'ml',
   sizes_json TEXT NOT NULL,
+  is_unique INTEGER NOT NULL DEFAULT 0,
+  is_featured INTEGER NOT NULL DEFAULT 0,
   weight_grams INTEGER NOT NULL DEFAULT 0,
   length_cm INTEGER NOT NULL DEFAULT 0,
   width_cm INTEGER NOT NULL DEFAULT 0,
@@ -29,7 +33,7 @@ CREATE TABLE IF NOT EXISTS products (
 );
 
 CREATE INDEX IF NOT EXISTS idx_products_category_active
-  ON products(category_id, active, sort_order);
+  ON products(category_id, active, is_featured, sort_order);
 
 CREATE TABLE IF NOT EXISTS product_images (
   id TEXT PRIMARY KEY,

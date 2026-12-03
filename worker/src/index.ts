@@ -16,7 +16,9 @@ import type {
 } from './types';
 import {
   CartQuoteSchema,
+  CategoryReorderSchema,
   CategorySchema,
+  CategoryUpdateSchema,
   ChangePasswordSchema,
   LoginSchema,
   ProductDeleteSchema,
@@ -268,11 +270,11 @@ async function createUserSession(db: D1Database, userId: string): Promise<{ rawT
 
 async function loadProductsWithImages(db: D1Database, onlyActive: boolean) {
   const catQuery = onlyActive
-    ? 'SELECT * FROM categories WHERE active = 1 ORDER BY sort_order ASC, name ASC'
-    : 'SELECT * FROM categories ORDER BY sort_order ASC, name ASC';
+    ? 'SELECT * FROM categories WHERE active = 1 ORDER BY is_featured DESC, sort_order ASC, name ASC'
+    : 'SELECT * FROM categories ORDER BY is_featured DESC, sort_order ASC, name ASC';
   const prodQuery = onlyActive
-    ? 'SELECT * FROM products WHERE active = 1 ORDER BY sort_order ASC, created_at DESC'
-    : 'SELECT * FROM products ORDER BY sort_order ASC, created_at DESC';
+    ? 'SELECT * FROM products WHERE active = 1 ORDER BY is_featured DESC, sort_order ASC, created_at DESC'
+    : 'SELECT * FROM products ORDER BY is_featured DESC, sort_order ASC, created_at DESC';
 
   const [catsRes, prodsRes, imgsRes] = await Promise.all([
     db.prepare(catQuery).all<CategoryRow>(),
@@ -304,13 +306,17 @@ async function loadProductsWithImages(db: D1Database, onlyActive: boolean) {
     } catch {
       sizes = [];
     }
+    const sizeType = p.size_type === 'none' ? 'none' : 'ml';
     const item = {
       id: p.id,
       categoryId: p.category_id,
       name: p.name,
       brand: p.brand,
       priceCents: p.price_cents,
-      sizes,
+      sizeType,
+      sizes: sizeType === 'none' ? [] : sizes,
+      isUnique: Boolean(p.is_unique),
+      isFeatured: Boolean(p.is_featured),
       weightGrams: p.weight_grams,
       lengthCm: p.length_cm,
       widthCm: p.width_cm,
@@ -331,6 +337,7 @@ async function loadProductsWithImages(db: D1Database, onlyActive: boolean) {
     slug: c.slug,
     subtitle: c.subtitle,
     sortOrder: c.sort_order,
+    isFeatured: Boolean(c.is_featured),
     active: Boolean(c.active),
     products: productsByCategory.get(c.id) || [],
   }));
@@ -498,24 +505,27 @@ export default {
           } catch {
             sizes = [];
           }
-          if (!sizes.includes(item.size)) {
+          const sizeType = product.size_type === 'none' ? 'none' : 'ml';
+          const effectiveSize = sizeType === 'none' ? '' : item.size;
+          if (sizeType === 'ml' && !sizes.includes(effectiveSize)) {
             return jsonResponse({ error: 'Tamanho selecionado inválido.' }, 400, request, env, {
               allowCatalog: true,
             });
           }
 
-          const subtotalCents = product.price_cents * item.qty;
+          const effectiveQty = product.is_unique ? 1 : item.qty;
+          const subtotalCents = product.price_cents * effectiveQty;
           itemsSubtotalCents += subtotalCents;
           verifiedItems.push({
             productId: product.id,
             name: product.name,
             brand: product.brand,
-            size: item.size,
-            qty: item.qty,
+            size: effectiveSize,
+            qty: effectiveQty,
             unitPriceCents: product.price_cents,
             subtotalCents,
           });
-          shippingProducts.push({ product, qty: item.qty });
+          shippingProducts.push({ product, qty: effectiveQty });
         }
 
         let shipping: Awaited<ReturnType<typeof calculateCorreiosShipping>> | null = null;
@@ -848,9 +858,12 @@ export default {
         const id = `cat-${randomHex(6)}`;
         const slug = `${slugify(parsed.data.name)}-${randomHex(2)}`;
         const now = Date.now();
+        if (parsed.data.isFeatured) {
+          await env.DB.prepare('UPDATE categories SET is_featured = 0, updated_at = ?').bind(now).run();
+        }
         await env.DB
           .prepare(
-            'INSERT INTO categories (id, name, slug, subtitle, sort_order, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO categories (id, name, slug, subtitle, sort_order, is_featured, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
           )
           .bind(
             id,
@@ -858,6 +871,7 @@ export default {
             slug,
             parsed.data.subtitle,
             parsed.data.sortOrder,
+            parsed.data.isFeatured ? 1 : 0,
             parsed.data.active ? 1 : 0,
             now,
             now
@@ -866,6 +880,65 @@ export default {
 
         await recordAudit(env.DB, 'category_created', id, getClientIp(request));
         return jsonResponse({ id }, 201, request, env, { allowAdmin: true });
+      }
+
+      // Reorder Categories (arrows up/down)
+      if (method === 'POST' && path === '/api/admin/categories/reorder') {
+        const auth = await requireAdminWrite(request, env);
+        if (auth instanceof Response) return auth;
+
+        const raw = await parseJsonBody(request);
+        const parsed = CategoryReorderSchema.safeParse(raw);
+        if (!parsed.success) {
+          return jsonResponse({ error: 'Ordem inválida.' }, 400, request, env, { allowAdmin: true });
+        }
+
+        const now = Date.now();
+        for (let i = 0; i < parsed.data.orderedIds.length; i++) {
+          await env.DB
+            .prepare('UPDATE categories SET sort_order = ?, updated_at = ? WHERE id = ?')
+            .bind(i + 1, now, parsed.data.orderedIds[i])
+            .run();
+        }
+
+        await recordAudit(env.DB, 'categories_reordered', null, getClientIp(request));
+        return jsonResponse({ ok: true }, 200, request, env, { allowAdmin: true });
+      }
+
+      // Update Category Order / Principal Flag
+      if (method === 'PATCH' && path.startsWith('/api/admin/categories/')) {
+        const catId = path.slice('/api/admin/categories/'.length).trim();
+        if (!/^[a-zA-Z0-9_-]{4,64}$/.test(catId)) {
+          return jsonResponse({ error: 'Categoria inválida.' }, 400, request, env, { allowAdmin: true });
+        }
+        const auth = await requireAdminWrite(request, env);
+        if (auth instanceof Response) return auth;
+
+        const raw = await parseJsonBody(request);
+        const parsed = CategoryUpdateSchema.safeParse(raw);
+        if (!parsed.success) {
+          return jsonResponse({ error: 'Dados inválidos.' }, 400, request, env, { allowAdmin: true });
+        }
+
+        const now = Date.now();
+        if (parsed.data.isFeatured === true) {
+          await env.DB.prepare('UPDATE categories SET is_featured = 0, updated_at = ?').bind(now).run();
+        }
+        if (typeof parsed.data.isFeatured === 'boolean') {
+          await env.DB
+            .prepare('UPDATE categories SET is_featured = ?, updated_at = ? WHERE id = ?')
+            .bind(parsed.data.isFeatured ? 1 : 0, now, catId)
+            .run();
+        }
+        if (typeof parsed.data.sortOrder === 'number') {
+          await env.DB
+            .prepare('UPDATE categories SET sort_order = ?, updated_at = ? WHERE id = ?')
+            .bind(parsed.data.sortOrder, now, catId)
+            .run();
+        }
+
+        await recordAudit(env.DB, 'category_updated', catId, getClientIp(request));
+        return jsonResponse({ ok: true }, 200, request, env, { allowAdmin: true });
       }
 
       // Create Product
@@ -889,13 +962,20 @@ export default {
 
         const id = `prd-${randomHex(8)}`;
         const now = Date.now();
+        const storedSizes = parsed.data.sizeType === 'none' ? [] : parsed.data.sizes;
+        if (parsed.data.isFeatured) {
+          await env.DB
+            .prepare('UPDATE products SET is_featured = 0, updated_at = ? WHERE category_id = ?')
+            .bind(now, parsed.data.categoryId)
+            .run();
+        }
         await env.DB
           .prepare(
             `INSERT INTO products (
-              id, category_id, name, brand, price_cents, sizes_json,
-              weight_grams, length_cm, width_cm, height_cm, description,
+              id, category_id, name, brand, price_cents, size_type, sizes_json,
+              is_unique, is_featured, weight_grams, length_cm, width_cm, height_cm, description,
               active, sort_order, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .bind(
             id,
@@ -903,7 +983,10 @@ export default {
             parsed.data.name,
             parsed.data.brand,
             parsed.data.priceCents,
-            JSON.stringify(parsed.data.sizes),
+            parsed.data.sizeType,
+            JSON.stringify(storedSizes),
+            parsed.data.isUnique ? 1 : 0,
+            parsed.data.isFeatured ? 1 : 0,
             parsed.data.weightGrams,
             parsed.data.lengthCm,
             parsed.data.widthCm,
@@ -935,12 +1018,21 @@ export default {
           return jsonResponse({ error: 'Dados inválidos.' }, 400, request, env, { allowAdmin: true });
         }
 
+        const now = Date.now();
+        const storedSizes = parsed.data.sizeType === 'none' ? [] : parsed.data.sizes;
+        if (parsed.data.isFeatured) {
+          await env.DB
+            .prepare('UPDATE products SET is_featured = 0, updated_at = ? WHERE category_id = ? AND id != ?')
+            .bind(now, parsed.data.categoryId, productId)
+            .run();
+        }
+
         const res = await env.DB
           .prepare(
             `UPDATE products SET
-              category_id = ?, name = ?, brand = ?, price_cents = ?, sizes_json = ?,
-              weight_grams = ?, length_cm = ?, width_cm = ?, height_cm = ?, description = ?,
-              active = ?, sort_order = ?, updated_at = ?
+              category_id = ?, name = ?, brand = ?, price_cents = ?, size_type = ?, sizes_json = ?,
+              is_unique = ?, is_featured = ?, weight_grams = ?, length_cm = ?, width_cm = ?, height_cm = ?,
+              description = ?, active = ?, sort_order = ?, updated_at = ?
              WHERE id = ?`
           )
           .bind(
@@ -948,7 +1040,10 @@ export default {
             parsed.data.name,
             parsed.data.brand,
             parsed.data.priceCents,
-            JSON.stringify(parsed.data.sizes),
+            parsed.data.sizeType,
+            JSON.stringify(storedSizes),
+            parsed.data.isUnique ? 1 : 0,
+            parsed.data.isFeatured ? 1 : 0,
             parsed.data.weightGrams,
             parsed.data.lengthCm,
             parsed.data.widthCm,
@@ -956,7 +1051,7 @@ export default {
             parsed.data.description,
             parsed.data.active ? 1 : 0,
             parsed.data.sortOrder,
-            Date.now(),
+            now,
             productId
           )
           .run();

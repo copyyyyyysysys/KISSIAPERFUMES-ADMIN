@@ -170,8 +170,33 @@
                 <input type="text" id="prod-price" required inputmode="decimal" placeholder="Ex.: 450,00" />
               </div>
               <div class="field-group">
-                <label for="prod-sizes">Tamanhos disponíveis (separados por vírgula)</label>
-                <input type="text" id="prod-sizes" required placeholder="Ex.: 50ml, 100ml" />
+                <label for="prod-size-type">Tipo de tamanho</label>
+                <select id="prod-size-type">
+                  <option value="ml">Em ml (lista de tamanhos)</option>
+                  <option value="none">Sem tamanho (sem seletor)</option>
+                </select>
+              </div>
+              <div class="field-group" id="prod-sizes-group">
+                <label for="prod-sizes">Tamanhos em ml (separados por vírgula; vazio se sem tamanho)</label>
+                <input type="text" id="prod-sizes" placeholder="Ex.: 50ml, 100ml" />
+              </div>
+              <div class="field-group">
+                <label for="prod-is-unique">Peça única</label>
+                <select id="prod-is-unique">
+                  <option value="false">Não (cliente escolhe quantidade)</option>
+                  <option value="true">Sim (quantidade fixa em 1)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="prod-is-featured">Destaque na categoria</label>
+                <select id="prod-is-featured">
+                  <option value="false">Não</option>
+                  <option value="true">Sim (aparece primeiro na categoria)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="prod-sort-order">Ordem na categoria</label>
+                <input type="number" id="prod-sort-order" min="0" max="9999" value="0" />
               </div>
               <div class="field-group">
                 <label for="prod-weight">Peso para envio (gramas)</label>
@@ -239,6 +264,13 @@
               <div class="field-group">
                 <label for="cat-subtitle">Subtítulo (opcional)</label>
                 <input type="text" id="cat-subtitle" maxlength="140" placeholder="Descrição breve" />
+              </div>
+              <div class="field-group">
+                <label for="cat-featured">Seção principal (topo do catálogo)</label>
+                <select id="cat-featured">
+                  <option value="false">Não</option>
+                  <option value="true">Sim (exibir no topo)</option>
+                </select>
               </div>
             </div>
             <button type="submit" class="btn-shiny"><span>Criar categoria</span></button>

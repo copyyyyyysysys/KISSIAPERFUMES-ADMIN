@@ -51,7 +51,21 @@ export const CategorySchema = z
     name: cleanString(2, 60),
     subtitle: z.string().trim().max(140).default(''),
     sortOrder: z.number().int().min(0).max(9999).default(0),
+    isFeatured: z.boolean().default(false),
     active: z.boolean().default(true),
+  })
+  .strict();
+
+export const CategoryUpdateSchema = z
+  .object({
+    sortOrder: z.number().int().min(0).max(9999).optional(),
+    isFeatured: z.boolean().optional(),
+  })
+  .strict();
+
+export const CategoryReorderSchema = z
+  .object({
+    orderedIds: z.array(cleanString(2, 80)).min(1).max(100),
   })
   .strict();
 
@@ -61,7 +75,10 @@ export const ProductSchema = z
     name: cleanString(2, 120),
     brand: cleanString(1, 80),
     priceCents: z.number().int().min(100).max(50000000),
-    sizes: z.array(cleanString(1, 30)).min(1).max(12),
+    sizeType: z.enum(['ml', 'none']).default('ml'),
+    sizes: z.array(cleanString(1, 30)).max(12).default([]),
+    isUnique: z.boolean().default(false),
+    isFeatured: z.boolean().default(false),
     weightGrams: z.number().int().min(0).max(30000),
     lengthCm: z.number().int().min(0).max(150),
     widthCm: z.number().int().min(0).max(150),
@@ -70,7 +87,11 @@ export const ProductSchema = z
     active: z.boolean().default(true),
     sortOrder: z.number().int().min(0).max(9999).default(0),
   })
-  .strict();
+  .strict()
+  .refine((d) => d.sizeType === 'none' || d.sizes.length >= 1, {
+    message: 'Informe ao menos um tamanho em ml.',
+    path: ['sizes'],
+  });
 
 export const ProductToggleSchema = z
   .object({
@@ -109,7 +130,7 @@ export const CartQuoteSchema = z
         z
           .object({
             productId: cleanString(2, 80),
-            size: cleanString(1, 30),
+            size: z.string().trim().max(30).default(''),
             qty: z.number().int().min(1).max(50),
           })
           .strict()

@@ -21,7 +21,11 @@ interface AdminProduct {
   name: string;
   brand: string;
   priceCents: number;
+  sizeType: 'ml' | 'none';
   sizes: string[];
+  isUnique: boolean;
+  isFeatured: boolean;
+  sortOrder: number;
   weightGrams: number;
   lengthCm: number;
   widthCm: number;
@@ -37,6 +41,7 @@ interface AdminCategory {
   slug: string;
   subtitle: string;
   sortOrder: number;
+  isFeatured: boolean;
   active: boolean;
   products: AdminProduct[];
 }
@@ -159,12 +164,31 @@ function renderPhotoPreviews(): void {
   });
 }
 
+function syncSizeTypeInput(): void {
+  const sizeTypeEl = document.getElementById('prod-size-type') as HTMLSelectElement | null;
+  const sizesInput = document.getElementById('prod-sizes') as HTMLInputElement | null;
+  if (!sizeTypeEl || !sizesInput) return;
+  const isNone = sizeTypeEl.value === 'none';
+  sizesInput.disabled = isNone;
+  if (isNone) {
+    sizesInput.value = '';
+    sizesInput.placeholder = 'Sem tamanho (campo vazio)';
+  } else {
+    sizesInput.placeholder = 'Ex.: 50ml, 100ml';
+  }
+}
+
 function resetProductForm(): void {
   (document.getElementById('prod-id') as HTMLInputElement).value = '';
   (document.getElementById('prod-name') as HTMLInputElement).value = '';
   (document.getElementById('prod-brand') as HTMLInputElement).value = '';
   (document.getElementById('prod-price') as HTMLInputElement).value = '';
+  (document.getElementById('prod-size-type') as HTMLSelectElement).value = 'ml';
   (document.getElementById('prod-sizes') as HTMLInputElement).value = '50ml, 100ml';
+  (document.getElementById('prod-is-unique') as HTMLSelectElement).value = 'false';
+  (document.getElementById('prod-is-featured') as HTMLSelectElement).value = 'false';
+  (document.getElementById('prod-sort-order') as HTMLInputElement).value = '0';
+  syncSizeTypeInput();
   (document.getElementById('prod-weight') as HTMLInputElement).value = '450';
   (document.getElementById('prod-length') as HTMLInputElement).value = '18';
   (document.getElementById('prod-width') as HTMLInputElement).value = '14';
@@ -187,7 +211,12 @@ function startEditProduct(p: AdminProduct): void {
   (document.getElementById('prod-brand') as HTMLInputElement).value = p.brand;
   (document.getElementById('prod-category') as HTMLSelectElement).value = p.categoryId;
   (document.getElementById('prod-price') as HTMLInputElement).value = (p.priceCents / 100).toFixed(2).replace('.', ',');
+  (document.getElementById('prod-size-type') as HTMLSelectElement).value = p.sizeType || 'ml';
   (document.getElementById('prod-sizes') as HTMLInputElement).value = p.sizes.join(', ');
+  (document.getElementById('prod-is-unique') as HTMLSelectElement).value = p.isUnique ? 'true' : 'false';
+  (document.getElementById('prod-is-featured') as HTMLSelectElement).value = p.isFeatured ? 'true' : 'false';
+  (document.getElementById('prod-sort-order') as HTMLInputElement).value = String(p.sortOrder ?? 0);
+  syncSizeTypeInput();
   (document.getElementById('prod-weight') as HTMLInputElement).value = String(p.weightGrams);
   (document.getElementById('prod-length') as HTMLInputElement).value = String(p.lengthCm);
   (document.getElementById('prod-width') as HTMLInputElement).value = String(p.widthCm);
@@ -223,14 +252,79 @@ function renderAdminCatalog(cepOrigem: string): void {
         ? '<p style="text-align:center;color:var(--white-soft);">Nenhuma categoria cadastrada.</p>'
         : adminCategories
             .map(
-              (c) => `
-              <div class="panel-box">
-                <strong>${escapeHtml(c.name)}</strong>
-                <p style="margin:4px 0 0;color:var(--white-soft);">${escapeHtml(c.subtitle || 'Sem subtítulo')} · ${c.products.length} peça(s)</p>
+              (c, idx) => `
+              <div class="panel-box category-control-row">
+                <div>
+                  <strong>${escapeHtml(c.name)}</strong>
+                  ${c.isFeatured ? '<span class="status-pill" style="margin-left:8px;">Seção principal</span>' : ''}
+                  <p style="margin:4px 0 0;color:var(--white-soft);">${escapeHtml(c.subtitle || 'Sem subtítulo')} · ${c.products.length} peça(s)</p>
+                </div>
+                <div class="category-order-actions">
+                  <button type="button" class="btn-outline btn-compact" data-cat-move="up" data-cat-idx="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="Mover para cima">↑</button>
+                  <button type="button" class="btn-outline btn-compact" data-cat-move="down" data-cat-idx="${idx}" ${idx === adminCategories.length - 1 ? 'disabled' : ''} aria-label="Mover para baixo">↓</button>
+                  <input type="number" class="order-num-input" min="0" max="9999" value="${c.sortOrder}" data-cat-order-input="${escapeHtml(c.id)}" aria-label="Ordem da categoria" />
+                  <button type="button" class="btn-outline btn-compact" data-cat-save-order="${escapeHtml(c.id)}">Salvar ordem</button>
+                  <button type="button" class="btn-outline btn-compact" data-cat-principal="${escapeHtml(c.id)}" data-next-principal="${c.isFeatured ? 'false' : 'true'}">
+                    ${c.isFeatured ? 'Remover principal' : 'Seção principal'}
+                  </button>
+                </div>
               </div>
             `
             )
             .join('');
+
+    catCards.querySelectorAll<HTMLButtonElement>('[data-cat-move]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idx = Number(btn.dataset.catIdx);
+        const dir = btn.dataset.catMove;
+        const ids = adminCategories.map((c) => c.id);
+        const targetIdx = dir === 'up' ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= ids.length) return;
+        [ids[idx], ids[targetIdx]] = [ids[targetIdx], ids[idx]];
+        const res = await apiFetch('/api/admin/categories/reorder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ orderedIds: ids }),
+        });
+        if (res.ok) {
+          showBanner('Ordem das seções atualizada.');
+          await loadAdminCatalog();
+        }
+      });
+    });
+
+    catCards.querySelectorAll<HTMLButtonElement>('[data-cat-save-order]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.catSaveOrder!;
+        const input = catCards.querySelector<HTMLInputElement>(`[data-cat-order-input="${id}"]`);
+        const sortOrder = Math.max(0, Number(input?.value || 0));
+        const res = await apiFetch(`/api/admin/categories/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sortOrder }),
+        });
+        if (res.ok) {
+          showBanner('Posição numérica salva.');
+          await loadAdminCatalog();
+        }
+      });
+    });
+
+    catCards.querySelectorAll<HTMLButtonElement>('[data-cat-principal]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.catPrincipal!;
+        const isFeatured = btn.dataset.nextPrincipal === 'true';
+        const res = await apiFetch(`/api/admin/categories/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ isFeatured }),
+        });
+        if (res.ok) {
+          showBanner(isFeatured ? 'Seção marcada como principal.' : 'Seção principal removida.');
+          await loadAdminCatalog();
+        }
+      });
+    });
   }
 
   if (!listEl) return;
@@ -257,9 +351,9 @@ function renderAdminCatalog(cepOrigem: string): void {
                     <div class="admin-product-top">
                       <img src="${escapeHtml(p.images[0]?.url || '/logo-kissia-sm.webp')}" alt="${escapeHtml(p.name)}" class="admin-product-thumb" />
                       <div class="admin-product-info">
-                        <h4>${escapeHtml(p.name)}</h4>
+                        <h4>${escapeHtml(p.name)} ${p.isFeatured ? '<span class="status-pill">Destaque</span>' : ''}</h4>
                         <p>${escapeHtml(p.brand)} · ${escapeHtml(formatBRL(p.priceCents))}</p>
-                        <p>Tamanhos: ${escapeHtml(p.sizes.join(', '))}</p>
+                        <p>${p.sizeType === 'none' ? 'Sem tamanho' : `Tamanhos: ${escapeHtml(p.sizes.join(', '))}`} · ${p.isUnique ? 'Peça única' : 'Qtd. livre'} · Ordem ${p.sortOrder}</p>
                         <p>Peso: ${p.weightGrams}g (${p.lengthCm}×${p.widthCm}×${p.heightCm} cm)</p>
                         <span class="status-pill ${p.active ? '' : 'is-inactive'}">
                           ${p.active ? 'Ativo' : 'Inativo'}
@@ -405,6 +499,8 @@ function initDashboardEvents(): void {
     }
   });
 
+  document.getElementById('prod-size-type')?.addEventListener('change', syncSizeTypeInput);
+
   // Save product + upload WebP binaries to D1 BLOB
   document.getElementById('product-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -414,13 +510,22 @@ function initDashboardEvents(): void {
     const id = (document.getElementById('prod-id') as HTMLInputElement).value.trim();
     const categoryId = (document.getElementById('prod-category') as HTMLSelectElement).value;
     const priceCents = parsePriceToCents((document.getElementById('prod-price') as HTMLInputElement).value);
-    const sizes = (document.getElementById('prod-sizes') as HTMLInputElement).value
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const sizeType = ((document.getElementById('prod-size-type') as HTMLSelectElement).value === 'none'
+      ? 'none'
+      : 'ml') as 'ml' | 'none';
+    const sizes =
+      sizeType === 'none'
+        ? []
+        : (document.getElementById('prod-sizes') as HTMLInputElement).value
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
 
-    if (!categoryId || priceCents < 100 || sizes.length === 0) {
-      errEl.textContent = 'Selecione uma categoria, informe preço válido e pelo menos um tamanho.';
+    if (!categoryId || priceCents < 100 || (sizeType === 'ml' && sizes.length === 0)) {
+      errEl.textContent =
+        sizeType === 'ml'
+          ? 'Selecione uma categoria, informe preço válido e pelo menos um tamanho em ml.'
+          : 'Selecione uma categoria e informe um preço válido.';
       errEl.hidden = false;
       return;
     }
@@ -430,14 +535,17 @@ function initDashboardEvents(): void {
       name: (document.getElementById('prod-name') as HTMLInputElement).value.trim(),
       brand: (document.getElementById('prod-brand') as HTMLInputElement).value.trim(),
       priceCents,
+      sizeType,
       sizes,
+      isUnique: (document.getElementById('prod-is-unique') as HTMLSelectElement).value === 'true',
+      isFeatured: (document.getElementById('prod-is-featured') as HTMLSelectElement).value === 'true',
       weightGrams: Number((document.getElementById('prod-weight') as HTMLInputElement).value),
       lengthCm: Number((document.getElementById('prod-length') as HTMLInputElement).value),
       widthCm: Number((document.getElementById('prod-width') as HTMLInputElement).value),
       heightCm: Number((document.getElementById('prod-height') as HTMLInputElement).value),
       description: (document.getElementById('prod-description') as HTMLTextAreaElement).value.trim(),
       active: (document.getElementById('prod-active') as HTMLSelectElement).value === 'true',
-      sortOrder: 0,
+      sortOrder: Math.max(0, Number((document.getElementById('prod-sort-order') as HTMLInputElement).value || 0)),
     };
 
     const res = await apiFetch(id ? `/api/admin/products/${id}` : '/api/admin/products', {
@@ -480,6 +588,7 @@ function initDashboardEvents(): void {
     e.preventDefault();
     const nameInput = document.getElementById('cat-name') as HTMLInputElement;
     const subInput = document.getElementById('cat-subtitle') as HTMLInputElement;
+    const featSelect = document.getElementById('cat-featured') as HTMLSelectElement;
     const res = await apiFetch('/api/admin/categories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -487,12 +596,14 @@ function initDashboardEvents(): void {
         name: nameInput.value.trim(),
         subtitle: subInput.value.trim(),
         sortOrder: adminCategories.length + 1,
+        isFeatured: featSelect.value === 'true',
         active: true,
       }),
     });
     if (res.ok) {
       nameInput.value = '';
       subInput.value = '';
+      featSelect.value = 'false';
       await loadAdminCatalog();
       showBanner('Categoria criada.');
     }

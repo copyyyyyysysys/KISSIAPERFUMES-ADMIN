@@ -29,6 +29,7 @@ body {
   width: 100%;
   max-width: 100%;
   overflow-x: hidden;
+  color-scheme: dark;
   background-color: var(--black-bg);
   color: var(--white-blend);
   font-family: var(--font-sans);
@@ -337,10 +338,63 @@ code {
   width: 100%;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid var(--gold-line);
+  border: 1px solid var(--gold-main);
   background: var(--black-bg);
   color: var(--white-blend);
   font: inherit;
+  color-scheme: dark;
+}
+
+.field-group select option {
+  background-color: var(--black-bg);
+  color: var(--white-blend);
+}
+
+.field-group input[type='file'] {
+  padding: 8px 10px;
+}
+
+.field-group input[type='file']::file-selector-button,
+.field-group input[type='file']::-webkit-file-upload-button {
+  margin-right: 12px;
+  padding: 8px 16px;
+  border-radius: 9999px;
+  border: 1px solid var(--gold-main);
+  background: var(--black-bg);
+  color: var(--gold-bright);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.field-group input[type='file']::file-selector-button:hover {
+  background: var(--gold-tint);
+}
+
+.category-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.category-order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.order-num-input {
+  width: 72px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--gold-main);
+  background: var(--black-bg);
+  color: var(--white-blend);
+  font: inherit;
+  text-align: center;
 }
 
 .field-group input::placeholder,

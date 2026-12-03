@@ -16,6 +16,7 @@ export interface CategoryRow {
   slug: string;
   subtitle: string;
   sort_order: number;
+  is_featured: number;
   active: number;
   created_at: number;
   updated_at: number;
@@ -27,7 +28,10 @@ export interface ProductRow {
   name: string;
   brand: string;
   price_cents: number;
+  size_type: 'ml' | 'none';
   sizes_json: string;
+  is_unique: number;
+  is_featured: number;
   weight_grams: number;
   length_cm: number;
   width_cm: number;
