@@ -623,6 +623,22 @@ async function bootstrapAdmin(): Promise<void> {
     const password = (document.getElementById('setup-password') as HTMLInputElement).value;
     const confirmPassword = (document.getElementById('setup-confirm') as HTMLInputElement).value;
 
+    const strongOk =
+      password.length >= 12 &&
+      /[a-zA-Z]/.test(password) &&
+      /\d/.test(password) &&
+      /[^a-zA-Z0-9\s]/.test(password);
+    if (!strongOk) {
+      errEl.textContent = 'A senha precisa ter 12 caracteres, com letras, números e símbolos.';
+      errEl.hidden = false;
+      return;
+    }
+    if (password !== confirmPassword) {
+      errEl.textContent = 'As senhas não conferem.';
+      errEl.hidden = false;
+      return;
+    }
+
     const res = await apiFetch('/api/auth/setup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -631,7 +647,12 @@ async function bootstrapAdmin(): Promise<void> {
 
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
-      errEl.textContent = data.error || 'Não foi possível criar a conta.';
+      if (res.status === 403) {
+        document.getElementById('setup-screen')!.hidden = true;
+        document.getElementById('login-screen')!.hidden = false;
+        return;
+      }
+      errEl.textContent = data.error || 'Não foi possível criar a conta agora. Tente novamente em instantes.';
       errEl.hidden = false;
       return;
     }

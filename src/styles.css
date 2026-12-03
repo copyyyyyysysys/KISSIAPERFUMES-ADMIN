@@ -105,11 +105,6 @@ code {
   color: var(--gold-bright);
 }
 
-.turnstile-box {
-  display: flex;
-  justify-content: center;
-}
-
 /* Dashboard Layout */
 .dashboard-shell {
   min-height: 100svh;
