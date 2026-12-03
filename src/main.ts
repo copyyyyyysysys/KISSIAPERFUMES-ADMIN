@@ -213,7 +213,7 @@ function startEditProduct(p: AdminProduct): void {
   (document.getElementById('prod-price') as HTMLInputElement).value = (p.priceCents / 100).toFixed(2).replace('.', ',');
   (document.getElementById('prod-size-type') as HTMLSelectElement).value = p.sizeType || 'ml';
   (document.getElementById('prod-sizes') as HTMLInputElement).value = p.sizes.join(', ');
-  (document.getElementById('prod-is-unique') as HTMLSelectElement).value = p.isUnique ? 'true' : 'false';
+  (document.getElementById('prod-is-unique') as HTMLSelectElement).value = p.isUnique === true ? 'true' : 'false';
   (document.getElementById('prod-is-featured') as HTMLSelectElement).value = p.isFeatured ? 'true' : 'false';
   (document.getElementById('prod-sort-order') as HTMLInputElement).value = String(p.sortOrder ?? 0);
   syncSizeTypeInput();
