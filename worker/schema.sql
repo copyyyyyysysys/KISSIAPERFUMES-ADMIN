@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   reset_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
   id TEXT PRIMARY KEY,
   action TEXT NOT NULL,
@@ -83,10 +89,3 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   ip_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
-
-INSERT OR IGNORE INTO categories (id, name, slug, subtitle, sort_order, active, created_at, updated_at)
-VALUES
-  ('cat-masculinos', 'Masculinos', 'masculinos', 'Assinaturas amadeiradas, especiadas e intensas', 1, 1, 1700000000000, 1700000000000),
-  ('cat-femininos', 'Femininos', 'femininos', 'Florais marcantes, adocicados e elegantes', 2, 1, 1700000000000, 1700000000000),
-  ('cat-arabes', 'Perfumaria Árabe', 'perfumaria-arabe', 'Oud, âmbar e projeção de longa duração', 3, 1, 1700000000000, 1700000000000),
-  ('cat-compartilhaveis', 'Compartilháveis', 'compartilhaveis', 'Composições versáteis para todas as ocasiões', 4, 1, 1700000000000, 1700000000000);

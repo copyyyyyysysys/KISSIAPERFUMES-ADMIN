@@ -22,12 +22,14 @@ import {
   ProductDeleteSchema,
   ProductSchema,
   ProductToggleSchema,
+  SettingsSchema,
+  SetupSchema,
   ShippingQuoteSchema,
 } from './validation';
 import { validateAndSanitizeWebp } from './webp';
 
 const SESSION_COOKIE = 'kissia_session';
-const SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour
+const SESSION_TTL_MS = 60 * 60 * 1000;
 
 function slugify(value: string): string {
   return value
@@ -74,7 +76,7 @@ function baseSecurityHeaders(isAdminRoute: boolean): Record<string, string> {
   return {
     'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
     'X-Content-Type-Options': 'nosniff',
-    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Referrer-Policy': isAdminRoute ? 'no-referrer' : 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     ...(isAdminRoute ? { 'X-Frame-Options': 'DENY' } : {}),
   };
@@ -151,22 +153,39 @@ async function recordAudit(db: D1Database, action: string, targetId: string | nu
     .run();
 }
 
-async function verifyTurnstile(env: Env, token: string | undefined, ip: string): Promise<boolean> {
-  if (!env.TURNSTILE_SECRET_KEY) {
-    return true;
+async function getSetting(db: D1Database, key: string): Promise<string> {
+  const row = await db
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .bind(key)
+    .first<{ value: string }>();
+  return row?.value || '';
+}
+
+async function setSetting(db: D1Database, key: string, value: string): Promise<void> {
+  await db
+    .prepare(
+      'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+    )
+    .bind(key, value, Date.now())
+    .run();
+}
+
+async function getOrCreateSessionSecret(db: D1Database): Promise<string> {
+  let secret = await getSetting(db, 'session_secret');
+  if (!secret) {
+    secret = randomHex(32);
+    await db
+      .prepare('INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)')
+      .bind('session_secret', secret, Date.now())
+      .run();
+    secret = await getSetting(db, 'session_secret');
   }
-  if (!token) return false;
-  const form = new URLSearchParams();
-  form.set('secret', env.TURNSTILE_SECRET_KEY);
-  form.set('response', token);
-  form.set('remoteip', ip);
-  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-    method: 'POST',
-    body: form,
-  });
-  if (!res.ok) return false;
-  const body = (await res.json()) as { success?: boolean };
-  return Boolean(body.success);
+  return secret;
+}
+
+async function hashSessionToken(db: D1Database, rawToken: string): Promise<string> {
+  const secret = await getSetting(db, 'session_secret');
+  return sha256Hex(`${secret}:${rawToken}`);
 }
 
 async function getAuthenticatedSession(
@@ -177,7 +196,7 @@ async function getAuthenticatedSession(
   const rawToken = cookies[SESSION_COOKIE];
   if (!rawToken || rawToken.length < 32) return null;
 
-  const tokenHash = await sha256Hex(rawToken);
+  const tokenHash = await hashSessionToken(env.DB, rawToken);
   const now = Date.now();
   const session = await env.DB
     .prepare('SELECT * FROM sessions WHERE token_hash = ? AND expires_at > ?')
@@ -207,7 +226,7 @@ async function requireAdminWrite(
   const csrfHeader = request.headers.get('X-CSRF-Token') || '';
   const csrfValid = await constantTimeEqual(csrfHeader, auth.session.csrf_token);
   if (!csrfValid) {
-    return jsonResponse({ error: 'Token CSRF inválido.' }, 403, request, env, { allowAdmin: true });
+    return jsonResponse({ error: 'Sessão inválida.' }, 403, request, env, { allowAdmin: true });
   }
 
   const origin = request.headers.get('Origin');
@@ -225,6 +244,26 @@ async function requireAdminWrite(
   }
 
   return auth;
+}
+
+async function createUserSession(db: D1Database, userId: string): Promise<{ rawToken: string; csrfToken: string }> {
+  const now = Date.now();
+  await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now).run();
+  await getOrCreateSessionSecret(db);
+
+  const rawToken = randomHex(32);
+  const tokenHash = await hashSessionToken(db, rawToken);
+  const csrfToken = randomHex(24);
+  const sessionId = `ses-${randomHex(8)}`;
+
+  await db
+    .prepare(
+      'INSERT INTO sessions (id, token_hash, csrf_token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    .bind(sessionId, tokenHash, csrfToken, userId, now + SESSION_TTL_MS, now)
+    .run();
+
+  return { rawToken, csrfToken };
 }
 
 async function loadProductsWithImages(db: D1Database, onlyActive: boolean) {
@@ -296,7 +335,7 @@ async function loadProductsWithImages(db: D1Database, onlyActive: boolean) {
     products: productsByCategory.get(c.id) || [],
   }));
 
-  return categories;
+  return onlyActive ? categories.filter((c) => c.products.length > 0) : categories;
 }
 
 async function parseJsonBody(request: Request): Promise<unknown> {
@@ -305,6 +344,14 @@ async function parseJsonBody(request: Request): Promise<unknown> {
     throw new Error('PAYLOAD_TOO_LARGE');
   }
   return JSON.parse(text);
+}
+
+function progressiveLockMs(failedCount: number): number {
+  if (failedCount >= 10) return 30 * 60_000;
+  if (failedCount >= 7) return 10 * 60_000;
+  if (failedCount >= 5) return 2 * 60_000;
+  if (failedCount >= 3) return 30_000;
+  return 0;
 }
 
 export default {
@@ -334,11 +381,6 @@ export default {
     }
 
     try {
-      // Health check
-      if (method === 'GET' && path === '/api/health') {
-        return jsonResponse({ ok: true }, 200, request, env, { allowCatalog: true, allowAdmin: true });
-      }
-
       // Public Image BLOB delivery from D1
       if (method === 'GET' && path.startsWith('/api/images/')) {
         const imageId = path.slice('/api/images/'.length).trim();
@@ -346,9 +388,9 @@ export default {
           return new Response('Not found', { status: 404, headers: baseSecurityHeaders(false) });
         }
         const row = await env.DB
-          .prepare('SELECT image_blob, mime_type FROM product_images WHERE id = ?')
+          .prepare('SELECT image_blob FROM product_images WHERE id = ?')
           .bind(imageId)
-          .first<{ image_blob: ArrayBuffer | Uint8Array | number[]; mime_type: string }>();
+          .first<{ image_blob: ArrayBuffer | Uint8Array | number[] }>();
 
         if (!row || !row.image_blob) {
           return new Response('Not found', { status: 404, headers: baseSecurityHeaders(false) });
@@ -369,7 +411,7 @@ export default {
         });
       }
 
-      // Public Catalog
+      // Public Catalog (active categories with active products only)
       if (method === 'GET' && path === '/api/catalog') {
         const categories = await loadProductsWithImages(env.DB, true);
         return jsonResponse({ categories }, 200, request, env, { allowCatalog: true });
@@ -407,7 +449,8 @@ export default {
           productItems.push({ product, qty: item.qty });
         }
 
-        const quote = await calculateCorreiosShipping(env, parsed.data.cepDestino, productItems);
+        const cepOrigem = await getSetting(env.DB, 'cep_origem');
+        const quote = await calculateCorreiosShipping(env, cepOrigem, parsed.data.cepDestino, productItems);
         return jsonResponse(quote, 200, request, env, { allowCatalog: true });
       }
 
@@ -480,7 +523,8 @@ export default {
           null;
 
         if (parsed.data.cepDestino) {
-          shipping = await calculateCorreiosShipping(env, parsed.data.cepDestino, shippingProducts);
+          const cepOrigem = await getSetting(env.DB, 'cep_origem');
+          shipping = await calculateCorreiosShipping(env, cepOrigem, parsed.data.cepDestino, shippingProducts);
           if (shipping.available && parsed.data.shippingCode) {
             selectedShipping =
               shipping.options.find((opt) => opt.code === parsed.data.shippingCode) || null;
@@ -503,32 +547,31 @@ export default {
         );
       }
 
-      // Auth config (public site key only)
-      if (method === 'GET' && path === '/api/auth/config') {
-        return jsonResponse(
-          {
-            turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
-            turnstileEnabled: Boolean(env.TURNSTILE_SECRET_KEY && env.TURNSTILE_SITE_KEY),
-            originCepConfigured: Boolean(env.CEP_ORIGEM && /^\d{8}$/.test(env.CEP_ORIGEM.replace(/\D/g, ''))),
-          },
-          200,
-          request,
-          env,
-          { allowAdmin: true }
-        );
-      }
-
-      // Auth Session Check
+      // Admin Session & First-Access Setup Status
       if (method === 'GET' && path === '/api/auth/me') {
+        const ownerCountRow = await env.DB
+          .prepare('SELECT COUNT(*) as total FROM admin_users')
+          .first<{ total: number }>();
+        const needsSetup = (ownerCountRow?.total || 0) === 0;
+
+        if (needsSetup) {
+          return jsonResponse({ needsSetup: true, authenticated: false }, 200, request, env, {
+            allowAdmin: true,
+          });
+        }
+
         const auth = await getAuthenticatedSession(request, env);
         if (!auth) {
-          return jsonResponse({ authenticated: false }, 401, request, env, { allowAdmin: true });
+          return jsonResponse({ needsSetup: false, authenticated: false }, 200, request, env, {
+            allowAdmin: true,
+          });
         }
+
         return jsonResponse(
           {
+            needsSetup: false,
             authenticated: true,
             email: auth.user.email,
-            mustChangePassword: Boolean(auth.user.must_change_password),
             csrfToken: auth.session.csrf_token,
           },
           200,
@@ -538,12 +581,78 @@ export default {
         );
       }
 
-      // Admin Login
+      // First-Access Owner Account Setup (permanently disabled after first owner)
+      if (method === 'POST' && path === '/api/auth/setup') {
+        const ip = getClientIp(request);
+        const ipAllowed = await checkRateLimit(env.DB, `setup_ip:${ip}`, 10, 60_000);
+        if (!ipAllowed) {
+          return jsonResponse({ error: 'Operação bloqueada temporariamente.' }, 429, request, env, {
+            allowAdmin: true,
+          });
+        }
+
+        const countRow = await env.DB
+          .prepare('SELECT COUNT(*) as total FROM admin_users')
+          .first<{ total: number }>();
+        if ((countRow?.total || 0) > 0) {
+          return jsonResponse({ error: 'Operação não permitida.' }, 403, request, env, { allowAdmin: true });
+        }
+
+        const raw = await parseJsonBody(request);
+        const parsed = SetupSchema.safeParse(raw);
+        if (!parsed.success) {
+          return jsonResponse(
+            { error: 'Informe um e-mail válido e senha com no mínimo 12 caracteres (letras, números e símbolos).' },
+            400,
+            request,
+            env,
+            { allowAdmin: true }
+          );
+        }
+
+        const normalizedEmail = parsed.data.email.toLowerCase();
+        const passwordHash = await hashPasswordArgon2id(parsed.data.password);
+        const now = Date.now();
+        const newUserId = `adm-${randomHex(8)}`;
+
+        await getOrCreateSessionSecret(env.DB);
+
+        const insertRes = await env.DB
+          .prepare(
+            `INSERT INTO admin_users (id, email, password_hash, must_change_password, failed_attempts, locked_until, created_at, updated_at)
+             SELECT ?, ?, ?, 0, 0, 0, ?, ?
+             WHERE NOT EXISTS (SELECT 1 FROM admin_users)`
+          )
+          .bind(newUserId, normalizedEmail, passwordHash, now, now)
+          .run();
+
+        if (!insertRes.meta.changes) {
+          return jsonResponse({ error: 'Operação não permitida.' }, 403, request, env, { allowAdmin: true });
+        }
+
+        const { rawToken, csrfToken } = await createUserSession(env.DB, newUserId);
+        await recordAudit(env.DB, 'owner_setup_created', newUserId, ip);
+
+        const cookie = `${SESSION_COOKIE}=${encodeURIComponent(rawToken)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600`;
+        return jsonResponse(
+          {
+            authenticated: true,
+            email: normalizedEmail,
+            csrfToken,
+          },
+          201,
+          request,
+          env,
+          { allowAdmin: true, extraHeaders: { 'Set-Cookie': cookie } }
+        );
+      }
+
+      // Admin Login (progressive rate limit by IP and account)
       if (method === 'POST' && path === '/api/auth/login') {
         const ip = getClientIp(request);
         const ipAllowed = await checkRateLimit(env.DB, `login_ip:${ip}`, 10, 60_000);
         if (!ipAllowed) {
-          return jsonResponse({ error: 'Muitas tentativas. Aguarde alguns minutos.' }, 429, request, env, {
+          return jsonResponse({ error: 'Muitas tentativas. Aguarde antes de tentar novamente.' }, 429, request, env, {
             allowAdmin: true,
           });
         }
@@ -551,63 +660,22 @@ export default {
         const raw = await parseJsonBody(request);
         const parsed = LoginSchema.safeParse(raw);
         if (!parsed.success) {
-          return jsonResponse({ error: 'Credenciais inválidas.' }, 400, request, env, { allowAdmin: true });
+          return jsonResponse({ error: 'E-mail ou senha inválidos.' }, 401, request, env, { allowAdmin: true });
         }
 
         const normalizedEmail = parsed.data.email.toLowerCase();
-        const configuredEmail = (env.ADMIN_EMAIL || '').trim().toLowerCase();
-        const hasTurnstileKeys = Boolean(
-          (env.TURNSTILE_SECRET_KEY || '').trim() && (env.TURNSTILE_SITE_KEY || '').trim()
-        );
-
-        if (!configuredEmail || !hasTurnstileKeys) {
-          return jsonResponse({ error: 'Autenticação indisponível no momento.' }, 503, request, env, {
+        const acctAllowed = await checkRateLimit(env.DB, `login_acct:${normalizedEmail}`, 12, 15 * 60_000);
+        if (!acctAllowed) {
+          return jsonResponse({ error: 'Muitas tentativas. Aguarde antes de tentar novamente.' }, 429, request, env, {
             allowAdmin: true,
           });
         }
 
-        const turnstileOk = await verifyTurnstile(env, parsed.data.turnstileToken, ip);
-        if (!turnstileOk) {
-          return jsonResponse({ error: 'Verificação de segurança falhou.' }, 403, request, env, { allowAdmin: true });
-        }
-
         const now = Date.now();
-        let user = await env.DB
+        const user = await env.DB
           .prepare('SELECT * FROM admin_users WHERE email = ?')
           .bind(normalizedEmail)
           .first<AdminUserRow>();
-
-        // First-time bootstrap from Cloudflare secrets without ever storing plaintext
-        if (!user) {
-          const initialSecret = env.ADMIN_SENHA_INICIAL || '';
-          if (!initialSecret) {
-            return jsonResponse({ error: 'Autenticação indisponível no momento.' }, 503, request, env, {
-              allowAdmin: true,
-            });
-          }
-          if (normalizedEmail !== configuredEmail) {
-            return jsonResponse({ error: 'E-mail ou senha inválidos.' }, 401, request, env, { allowAdmin: true });
-          }
-          const matchesInitial = await constantTimeEqual(parsed.data.password, initialSecret);
-          if (!matchesInitial) {
-            await checkRateLimit(env.DB, `login_fail:${normalizedEmail}`, 5, 15 * 60_000);
-            return jsonResponse({ error: 'E-mail ou senha inválidos.' }, 401, request, env, { allowAdmin: true });
-          }
-
-          const initialHash = await hashPasswordArgon2id(initialSecret);
-          const newUserId = `adm-${randomHex(8)}`;
-          await env.DB
-            .prepare(
-              'INSERT INTO admin_users (id, email, password_hash, must_change_password, failed_attempts, locked_until, created_at, updated_at) VALUES (?, ?, ?, 1, 0, 0, ?, ?)'
-            )
-            .bind(newUserId, normalizedEmail, initialHash, now, now)
-            .run();
-
-          user = await env.DB
-            .prepare('SELECT * FROM admin_users WHERE id = ?')
-            .bind(newUserId)
-            .first<AdminUserRow>();
-        }
 
         if (!user) {
           return jsonResponse({ error: 'E-mail ou senha inválidos.' }, 401, request, env, { allowAdmin: true });
@@ -615,7 +683,7 @@ export default {
 
         if (user.locked_until > now) {
           return jsonResponse(
-            { error: 'Conta temporariamente bloqueada após falhas repetidas. Tente mais tarde.' },
+            { error: 'Muitas tentativas. Aguarde antes de tentar novamente.' },
             429,
             request,
             env,
@@ -625,13 +693,25 @@ export default {
 
         const passwordValid = await verifyPasswordArgon2id(parsed.data.password, user.password_hash);
         if (!passwordValid) {
-          const attempts = user.failed_attempts + 1;
-          const lockedUntil = attempts >= 5 ? now + 15 * 60_000 : 0;
+          const nextAttempts = user.failed_attempts + 1;
+          const lockDuration = progressiveLockMs(nextAttempts);
+          const lockedUntil = lockDuration > 0 ? now + lockDuration : 0;
+
           await env.DB
             .prepare('UPDATE admin_users SET failed_attempts = ?, locked_until = ?, updated_at = ? WHERE id = ?')
-            .bind(attempts >= 5 ? 0 : attempts, lockedUntil, now, user.id)
+            .bind(nextAttempts, lockedUntil, now, user.id)
             .run();
           await recordAudit(env.DB, 'login_failed', user.id, ip);
+
+          if (lockedUntil > now) {
+            return jsonResponse(
+              { error: 'Muitas tentativas. Aguarde antes de tentar novamente.' },
+              429,
+              request,
+              env,
+              { allowAdmin: true }
+            );
+          }
           return jsonResponse({ error: 'E-mail ou senha inválidos.' }, 401, request, env, { allowAdmin: true });
         }
 
@@ -640,28 +720,14 @@ export default {
           .bind(now, user.id)
           .run();
 
-        // Purge expired sessions
-        await env.DB.prepare('DELETE FROM sessions WHERE expires_at <= ?').bind(now).run();
-
-        const rawSessionToken = randomHex(32);
-        const tokenHash = await sha256Hex(rawSessionToken);
-        const csrfToken = randomHex(24);
-        const sessionId = `ses-${randomHex(8)}`;
-        await env.DB
-          .prepare(
-            'INSERT INTO sessions (id, token_hash, csrf_token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-          )
-          .bind(sessionId, tokenHash, csrfToken, user.id, now + SESSION_TTL_MS, now)
-          .run();
-
+        const { rawToken, csrfToken } = await createUserSession(env.DB, user.id);
         await recordAudit(env.DB, 'login_success', user.id, ip);
 
-        const cookie = `${SESSION_COOKIE}=${encodeURIComponent(rawSessionToken)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600`;
+        const cookie = `${SESSION_COOKIE}=${encodeURIComponent(rawToken)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600`;
         return jsonResponse(
           {
             authenticated: true,
             email: user.email,
-            mustChangePassword: Boolean(user.must_change_password),
             csrfToken,
           },
           200,
@@ -684,7 +750,7 @@ export default {
         });
       }
 
-      // Change Definitive Password (Argon2id)
+      // Change Password (Argon2id)
       if (method === 'POST' && path === '/api/admin/password') {
         const auth = await requireAdminWrite(request, env);
         if (auth instanceof Response) return auth;
@@ -692,9 +758,13 @@ export default {
         const raw = await parseJsonBody(request);
         const parsed = ChangePasswordSchema.safeParse(raw);
         if (!parsed.success) {
-          return jsonResponse({ error: 'A nova senha deve ter no mínimo 10 caracteres.' }, 400, request, env, {
-            allowAdmin: true,
-          });
+          return jsonResponse(
+            { error: 'A nova senha deve ter mínimo 12 caracteres com letras, números e símbolos.' },
+            400,
+            request,
+            env,
+            { allowAdmin: true }
+          );
         }
 
         const currentOk = await verifyPasswordArgon2id(parsed.data.currentPassword, auth.user.password_hash);
@@ -704,7 +774,7 @@ export default {
 
         const newHash = await hashPasswordArgon2id(parsed.data.newPassword);
         await env.DB
-          .prepare('UPDATE admin_users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?')
+          .prepare('UPDATE admin_users SET password_hash = ?, updated_at = ? WHERE id = ?')
           .bind(newHash, Date.now(), auth.user.id)
           .run();
 
@@ -712,17 +782,48 @@ export default {
         return jsonResponse({ ok: true }, 200, request, env, { allowAdmin: true });
       }
 
-      // Admin Overview / Categories + Products
+      // Admin Settings (CEP de origem saved in D1)
+      if (method === 'GET' && path === '/api/admin/settings') {
+        const auth = await getAuthenticatedSession(request, env);
+        if (!auth) {
+          return jsonResponse({ error: 'Não autorizado.' }, 401, request, env, { allowAdmin: true });
+        }
+        const cepOrigem = await getSetting(env.DB, 'cep_origem');
+        return jsonResponse({ cepOrigem }, 200, request, env, { allowAdmin: true });
+      }
+
+      if (method === 'PUT' && path === '/api/admin/settings') {
+        const auth = await requireAdminWrite(request, env);
+        if (auth instanceof Response) return auth;
+
+        const raw = await parseJsonBody(request);
+        const parsed = SettingsSchema.safeParse(raw);
+        if (!parsed.success) {
+          return jsonResponse({ error: 'CEP de origem inválido.' }, 400, request, env, { allowAdmin: true });
+        }
+
+        await setSetting(env.DB, 'cep_origem', parsed.data.cepOrigem);
+        await recordAudit(env.DB, 'settings_updated', 'cep_origem', getClientIp(request));
+        return jsonResponse({ ok: true, cepOrigem: parsed.data.cepOrigem }, 200, request, env, {
+          allowAdmin: true,
+        });
+      }
+
+      // Admin Catalog
       if (method === 'GET' && path === '/api/admin/catalog') {
         const auth = await getAuthenticatedSession(request, env);
         if (!auth) {
           return jsonResponse({ error: 'Não autorizado.' }, 401, request, env, { allowAdmin: true });
         }
-        const categories = await loadProductsWithImages(env.DB, false);
+        const [categories, cepOrigem] = await Promise.all([
+          loadProductsWithImages(env.DB, false),
+          getSetting(env.DB, 'cep_origem'),
+        ]);
         return jsonResponse(
           {
             categories,
-            originCepConfigured: Boolean(env.CEP_ORIGEM && /^\d{8}$/.test(env.CEP_ORIGEM.replace(/\D/g, ''))),
+            cepOrigem,
+            originCepConfigured: /^\d{8}$/.test(cepOrigem),
           },
           200,
           request,
@@ -890,7 +991,7 @@ export default {
         return jsonResponse({ ok: true }, 200, request, env, { allowAdmin: true });
       }
 
-      // Delete Product (requires double confirmation: confirmName === exact product name)
+      // Delete Product (double confirmation)
       if (method === 'DELETE' && path.startsWith('/api/admin/products/')) {
         const productId = path.slice('/api/admin/products/'.length).trim();
         const auth = await requireAdminWrite(request, env);
@@ -926,11 +1027,19 @@ export default {
         return jsonResponse({ ok: true }, 200, request, env, { allowAdmin: true });
       }
 
-      // Upload WebP Image (binary body or multipart -> magic-byte validated + sanitized -> D1 BLOB)
+      // Upload WebP Image (rate limited, magic bytes + sanitized -> D1 BLOB)
       if (method === 'POST' && path.startsWith('/api/admin/products/') && path.endsWith('/images')) {
         const productId = path.slice('/api/admin/products/'.length, -'/images'.length).trim();
         const auth = await requireAdminWrite(request, env);
         if (auth instanceof Response) return auth;
+
+        const ip = getClientIp(request);
+        const uploadAllowed = await checkRateLimit(env.DB, `upload:${ip}`, 20, 60_000);
+        if (!uploadAllowed) {
+          return jsonResponse({ error: 'Limite de envios atingido. Aguarde um minuto.' }, 429, request, env, {
+            allowAdmin: true,
+          });
+        }
 
         const product = await env.DB
           .prepare('SELECT id FROM products WHERE id = ?')
@@ -993,7 +1102,7 @@ export default {
           )
           .run();
 
-        await recordAudit(env.DB, 'image_uploaded', imageId, getClientIp(request));
+        await recordAudit(env.DB, 'image_uploaded', imageId, ip);
         return jsonResponse(
           {
             id: imageId,

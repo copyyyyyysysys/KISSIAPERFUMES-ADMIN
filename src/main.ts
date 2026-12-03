@@ -41,17 +41,7 @@ interface AdminCategory {
   products: AdminProduct[];
 }
 
-declare global {
-  interface Window {
-    turnstile?: {
-      render: (el: HTMLElement, opts: { sitekey: string; callback: (token: string) => void }) => string;
-      reset: () => void;
-    };
-  }
-}
-
 let csrfToken = '';
-let turnstileToken = '';
 let adminCategories: AdminCategory[] = [];
 let pendingWebpImages: ConvertedWebpResult[] = [];
 let editingExistingImages: ProductImage[] = [];
@@ -68,6 +58,11 @@ function escapeHtml(value: string): string {
 
 function formatBRL(cents: number): string {
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+function formatCepMask(value: string): string {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  return digits.length > 5 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits;
 }
 
 function parsePriceToCents(raw: string): number {
@@ -110,33 +105,6 @@ function switchView(viewName: string): void {
   const overlay = document.getElementById('sidebar-overlay');
   sidebar?.classList.remove('is-open');
   if (overlay) overlay.hidden = true;
-}
-
-function loadTurnstileScript(siteKey: string): void {
-  const container = document.getElementById('turnstile-container');
-  if (!container) return;
-
-  const mount = () => {
-    if (!window.turnstile) return;
-    window.turnstile.render(container, {
-      sitekey: siteKey,
-      callback: (token: string) => {
-        turnstileToken = token;
-      },
-    });
-  };
-
-  if (window.turnstile) {
-    mount();
-    return;
-  }
-
-  const script = document.createElement('script');
-  script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
-  script.async = true;
-  script.defer = true;
-  script.onload = mount;
-  document.head.appendChild(script);
 }
 
 function renderPhotoPreviews(): void {
@@ -232,42 +200,46 @@ function startEditProduct(p: AdminProduct): void {
   switchView('product-form');
 }
 
-function renderAdminCatalog(originConfigured: boolean): void {
+function renderAdminCatalog(cepOrigem: string): void {
   const listEl = document.getElementById('admin-categories-list');
   const catSelect = document.getElementById('prod-category') as HTMLSelectElement | null;
   const catCards = document.getElementById('categories-table-wrap');
-  const shipStatus = document.getElementById('shipping-status-card');
+  const cepInput = document.getElementById('cfg-cep-origem') as HTMLInputElement | null;
 
-  if (shipStatus) {
-    shipStatus.innerHTML = `
-      <h3>Status dos Correios</h3>
-      <p style="margin:0;text-align:center;color:var(--white-soft);">
-        CEP de origem (variável <code>CEP_ORIGEM</code>):
-        <strong>${originConfigured ? 'Configurado no Cloudflare' : 'Pendente de configuração pelo dono'}</strong>
-      </p>
-    `;
+  if (cepInput && !cepInput.value && cepOrigem) {
+    cepInput.value = formatCepMask(cepOrigem);
   }
 
   if (catSelect) {
-    catSelect.innerHTML = adminCategories
-      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`)
-      .join('');
+    catSelect.innerHTML =
+      adminCategories.length === 0
+        ? '<option value="">Crie uma categoria primeiro</option>'
+        : adminCategories.map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.name)}</option>`).join('');
   }
 
   if (catCards) {
-    catCards.innerHTML = adminCategories
-      .map(
-        (c) => `
-        <div class="panel-box">
-          <strong>${escapeHtml(c.name)}</strong>
-          <p style="margin:4px 0 0;color:var(--black-soft);">${escapeHtml(c.subtitle || 'Sem subtítulo')} · ${c.products.length} peça(s)</p>
-        </div>
-      `
-      )
-      .join('');
+    catCards.innerHTML =
+      adminCategories.length === 0
+        ? '<p style="text-align:center;color:var(--white-soft);">Nenhuma categoria cadastrada.</p>'
+        : adminCategories
+            .map(
+              (c) => `
+              <div class="panel-box">
+                <strong>${escapeHtml(c.name)}</strong>
+                <p style="margin:4px 0 0;color:var(--white-soft);">${escapeHtml(c.subtitle || 'Sem subtítulo')} · ${c.products.length} peça(s)</p>
+              </div>
+            `
+            )
+            .join('');
   }
 
   if (!listEl) return;
+
+  if (adminCategories.length === 0) {
+    listEl.innerHTML =
+      '<p style="text-align:center;color:var(--white-soft);">Crie uma categoria na aba "Categorias" para começar a cadastrar seus perfumes.</p>';
+    return;
+  }
 
   listEl.innerHTML = adminCategories
     .map(
@@ -276,7 +248,7 @@ function renderAdminCatalog(originConfigured: boolean): void {
         <h3>${escapeHtml(cat.name)}</h3>
         ${
           cat.products.length === 0
-            ? '<p style="text-align:center;color:var(--black-soft);">Nenhuma peça cadastrada nesta categoria.</p>'
+            ? '<p style="text-align:center;color:var(--white-soft);">Nenhuma peça cadastrada nesta categoria.</p>'
             : `<div class="admin-products-grid">
                 ${cat.products
                   .map(
@@ -356,18 +328,16 @@ function renderAdminCatalog(originConfigured: boolean): void {
 async function loadAdminCatalog(): Promise<void> {
   const res = await apiFetch('/api/admin/catalog');
   if (!res.ok) return;
-  const data = (await res.json()) as { categories: AdminCategory[]; originCepConfigured: boolean };
+  const data = (await res.json()) as { categories: AdminCategory[]; cepOrigem: string };
   adminCategories = data.categories || [];
-  renderAdminCatalog(Boolean(data.originCepConfigured));
+  renderAdminCatalog(data.cepOrigem || '');
 }
 
-function enterDashboard(email: string, mustChangePwd: boolean): void {
+function enterDashboard(email: string): void {
+  document.getElementById('setup-screen')!.hidden = true;
   document.getElementById('login-screen')!.hidden = true;
   document.getElementById('dashboard-shell')!.hidden = false;
   document.getElementById('admin-email-badge')!.textContent = email;
-  if (mustChangePwd) {
-    showBanner('Você entrou com a senha inicial. Defina sua senha definitiva em "Senha e Frete".');
-  }
   void loadAdminCatalog();
 }
 
@@ -442,20 +412,21 @@ function initDashboardEvents(): void {
     errEl.hidden = true;
 
     const id = (document.getElementById('prod-id') as HTMLInputElement).value.trim();
+    const categoryId = (document.getElementById('prod-category') as HTMLSelectElement).value;
     const priceCents = parsePriceToCents((document.getElementById('prod-price') as HTMLInputElement).value);
     const sizes = (document.getElementById('prod-sizes') as HTMLInputElement).value
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
 
-    if (priceCents < 100 || sizes.length === 0) {
-      errEl.textContent = 'Informe um preço válido e pelo menos um tamanho.';
+    if (!categoryId || priceCents < 100 || sizes.length === 0) {
+      errEl.textContent = 'Selecione uma categoria, informe preço válido e pelo menos um tamanho.';
       errEl.hidden = false;
       return;
     }
 
     const payload = {
-      categoryId: (document.getElementById('prod-category') as HTMLSelectElement).value,
+      categoryId,
       name: (document.getElementById('prod-name') as HTMLInputElement).value.trim(),
       brand: (document.getElementById('prod-brand') as HTMLInputElement).value.trim(),
       priceCents,
@@ -527,7 +498,27 @@ function initDashboardEvents(): void {
     }
   });
 
-  // Change definitive password (Argon2id)
+  // Save CEP de origem inside Admin (stored in D1)
+  const cepInput = document.getElementById('cfg-cep-origem') as HTMLInputElement | null;
+  cepInput?.addEventListener('input', () => {
+    cepInput.value = formatCepMask(cepInput.value);
+  });
+
+  document.getElementById('settings-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msgEl = document.getElementById('settings-msg')!;
+    const res = await apiFetch('/api/admin/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cepOrigem: cepInput?.value || '' }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    msgEl.textContent = res.ok
+      ? 'CEP de origem salvo com segurança no banco D1.'
+      : data.error || 'Não foi possível salvar o CEP.';
+  });
+
+  // Change password (Argon2id)
   document.getElementById('password-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const msgEl = document.getElementById('pwd-msg')!;
@@ -540,7 +531,7 @@ function initDashboardEvents(): void {
     });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     msgEl.textContent = res.ok
-      ? 'Senha definitiva atualizada em hash Argon2id.'
+      ? 'Senha atualizada com hash Argon2id.'
       : data.error || 'Não foi possível alterar a senha.';
   });
 
@@ -597,37 +588,60 @@ async function bootstrapAdmin(): Promise<void> {
 
   initDashboardEvents();
 
-  // Check Turnstile config + existing session
-  try {
-    const cfgRes = await apiFetch('/api/auth/config');
-    if (cfgRes.ok) {
-      const cfg = (await cfgRes.json()) as { turnstileSiteKey: string | null };
-      if (cfg.turnstileSiteKey) {
-        loadTurnstileScript(cfg.turnstileSiteKey);
-      }
-    }
-  } catch {
-    // Continue gracefully
-  }
-
   try {
     const meRes = await apiFetch('/api/auth/me');
     if (meRes.ok) {
       const me = (await meRes.json()) as {
+        needsSetup: boolean;
         authenticated: boolean;
-        email: string;
-        mustChangePassword: boolean;
-        csrfToken: string;
+        email?: string;
+        csrfToken?: string;
       };
-      if (me.authenticated) {
+      if (me.needsSetup) {
+        document.getElementById('setup-screen')!.hidden = false;
+        document.getElementById('login-screen')!.hidden = true;
+      } else if (me.authenticated && me.email && me.csrfToken) {
         csrfToken = me.csrfToken;
-        enterDashboard(me.email, me.mustChangePassword);
+        enterDashboard(me.email);
+      } else {
+        document.getElementById('login-screen')!.hidden = false;
       }
+    } else {
+      document.getElementById('login-screen')!.hidden = false;
     }
   } catch {
-    // Stay on login
+    document.getElementById('login-screen')!.hidden = false;
   }
 
+  // First-access setup form
+  document.getElementById('setup-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('setup-error')!;
+    errEl.hidden = true;
+
+    const email = (document.getElementById('setup-email') as HTMLInputElement).value.trim();
+    const password = (document.getElementById('setup-password') as HTMLInputElement).value;
+    const confirmPassword = (document.getElementById('setup-confirm') as HTMLInputElement).value;
+
+    const res = await apiFetch('/api/auth/setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, confirmPassword }),
+    });
+
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      errEl.textContent = data.error || 'Não foi possível criar a conta.';
+      errEl.hidden = false;
+      return;
+    }
+
+    const data = (await res.json()) as { email: string; csrfToken: string };
+    csrfToken = data.csrfToken;
+    enterDashboard(data.email);
+  });
+
+  // Login form
   document.getElementById('login-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const errEl = document.getElementById('login-error')!;
@@ -639,29 +653,19 @@ async function bootstrapAdmin(): Promise<void> {
     const res = await apiFetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email,
-        password,
-        turnstileToken: turnstileToken || undefined,
-      }),
+      body: JSON.stringify({ email, password }),
     });
 
     if (!res.ok) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
-      errEl.textContent = data.error || 'Falha na autenticação.';
+      errEl.textContent = data.error || 'E-mail ou senha inválidos.';
       errEl.hidden = false;
-      window.turnstile?.reset();
-      turnstileToken = '';
       return;
     }
 
-    const data = (await res.json()) as {
-      email: string;
-      mustChangePassword: boolean;
-      csrfToken: string;
-    };
+    const data = (await res.json()) as { email: string; csrfToken: string };
     csrfToken = data.csrfToken;
-    enterDashboard(data.email, data.mustChangePassword);
+    enterDashboard(data.email);
   });
 }
 

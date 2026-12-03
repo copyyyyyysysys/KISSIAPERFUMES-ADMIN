@@ -1,0 +1,9 @@
+name = "kissiaperfumes-admin"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-04-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kissia-db"
+database_id = "de990562-4f63-41f0-9fb7-e8cf63bdbbfb"

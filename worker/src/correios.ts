@@ -228,11 +228,12 @@ async function quoteViaApify(
 
 export async function calculateCorreiosShipping(
   env: Env,
+  cepOrigemRaw: string,
   cepDestino: string,
   items: Array<{ product: ProductRow; qty: number }>
 ): Promise<ShippingQuoteResult> {
   const whatsappUrl = env.WHATSAPP_URL || 'https://wa.me/559784251653';
-  const cepOrigem = (env.CEP_ORIGEM || '').replace(/\D/g, '');
+  const cepOrigem = cepOrigemRaw.replace(/\D/g, '');
 
   if (!/^\d{8}$/.test(cepOrigem)) {
     return {

@@ -8,8 +8,50 @@
     <link rel="icon" type="image/webp" href="/logo-kissia-sm.webp" />
   </head>
   <body>
+    <!-- Tela de Primeiro Acesso: Criar conta do dono -->
+    <main id="setup-screen" class="login-screen" hidden>
+      <section class="login-card reveal-admin">
+        <div class="login-brand">
+          <img
+            src="/logo-kissia-sm.webp"
+            alt="Logo Kissia Perfumes"
+            width="64"
+            height="64"
+            class="brand-bubble"
+          />
+          <div>
+            <p class="eyebrow">Primeiro Acesso</p>
+            <h1>Criar conta do dono</h1>
+          </div>
+        </div>
+
+        <form id="setup-form" class="admin-form">
+          <div class="field-group">
+            <label for="setup-email">E-mail do dono</label>
+            <input type="email" id="setup-email" required autocomplete="username" placeholder="Seu e-mail de acesso" />
+          </div>
+
+          <div class="field-group">
+            <label for="setup-password">Senha (mín. 12 caracteres, letras, números e símbolos)</label>
+            <input type="password" id="setup-password" required minlength="12" autocomplete="new-password" placeholder="Crie uma senha forte" />
+          </div>
+
+          <div class="field-group">
+            <label for="setup-confirm">Confirmar senha</label>
+            <input type="password" id="setup-confirm" required minlength="12" autocomplete="new-password" placeholder="Repita a senha" />
+          </div>
+
+          <p id="setup-error" class="form-error" role="alert" hidden></p>
+
+          <button type="submit" class="btn-shiny btn-full">
+            <span>Criar conta do dono</span>
+          </button>
+        </form>
+      </section>
+    </main>
+
     <!-- Tela de Login Obrigatório -->
-    <main id="login-screen" class="login-screen">
+    <main id="login-screen" class="login-screen" hidden>
       <section class="login-card reveal-admin">
         <div class="login-brand">
           <img
@@ -27,16 +69,14 @@
 
         <form id="login-form" class="admin-form">
           <div class="field-group">
-            <label for="login-email">E-mail administrativo</label>
-            <input type="email" id="login-email" required autocomplete="username" placeholder="E-mail configurado no Cloudflare" />
+            <label for="login-email">E-mail</label>
+            <input type="email" id="login-email" required autocomplete="username" placeholder="E-mail cadastrado" />
           </div>
 
           <div class="field-group">
             <label for="login-password">Senha</label>
-            <input type="password" id="login-password" required autocomplete="current-password" placeholder="Sua senha de acesso" />
+            <input type="password" id="login-password" required autocomplete="current-password" placeholder="Sua senha" />
           </div>
-
-          <div id="turnstile-container" class="turnstile-box"></div>
 
           <p id="login-error" class="form-error" role="alert" hidden></p>
 
@@ -72,7 +112,7 @@
           <button type="button" class="nav-item is-active" data-view="catalog">Peças por Categoria</button>
           <button type="button" class="nav-item" data-view="product-form">Cadastrar / Editar Peça</button>
           <button type="button" class="nav-item" data-view="categories">Categorias</button>
-          <button type="button" class="nav-item" data-view="security">Senha e Frete</button>
+          <button type="button" class="nav-item" data-view="security">Configurações</button>
         </nav>
 
         <div class="sidebar-footer">
@@ -106,7 +146,7 @@
           <div class="view-header">
             <div>
               <h2 id="product-form-title">Cadastrar Novo Perfume</h2>
-              <p>Todos os preços, pesos e dimensões são validados no servidor para o cálculo dos Correios.</p>
+              <p>Preços, pesos e dimensões validados no servidor para cálculo de frete.</p>
             </div>
           </div>
 
@@ -115,11 +155,11 @@
             <div class="form-grid-2">
               <div class="field-group">
                 <label for="prod-name">Nome do perfume</label>
-                <input type="text" id="prod-name" required maxlength="120" placeholder="Ex.: Sauvage Elixir" />
+                <input type="text" id="prod-name" required maxlength="120" placeholder="Nome da fragrância" />
               </div>
               <div class="field-group">
                 <label for="prod-brand">Marca</label>
-                <input type="text" id="prod-brand" required maxlength="80" placeholder="Ex.: Dior" />
+                <input type="text" id="prod-brand" required maxlength="80" placeholder="Marca do perfume" />
               </div>
               <div class="field-group">
                 <label for="prod-category">Categoria</label>
@@ -127,11 +167,11 @@
               </div>
               <div class="field-group">
                 <label for="prod-price">Preço (R$)</label>
-                <input type="text" id="prod-price" required inputmode="decimal" placeholder="Ex.: 599,90" />
+                <input type="text" id="prod-price" required inputmode="decimal" placeholder="Ex.: 450,00" />
               </div>
               <div class="field-group">
                 <label for="prod-sizes">Tamanhos disponíveis (separados por vírgula)</label>
-                <input type="text" id="prod-sizes" required placeholder="Ex.: 60ml, 100ml" />
+                <input type="text" id="prod-sizes" required placeholder="Ex.: 50ml, 100ml" />
               </div>
               <div class="field-group">
                 <label for="prod-weight">Peso para envio (gramas)</label>
@@ -160,11 +200,11 @@
 
             <div class="field-group">
               <label for="prod-description">Descrição curta</label>
-              <textarea id="prod-description" rows="3" maxlength="400" placeholder="Notas olfativas ou resumo curto do frasco"></textarea>
+              <textarea id="prod-description" rows="3" maxlength="400" placeholder="Resumo curto do perfume"></textarea>
             </div>
 
             <div class="field-group">
-              <label for="prod-photo-input">Fotos (JPG, PNG, WebP ou HEIC do iPhone — convertidas para WebP 3:4 até 800 KB sem EXIF)</label>
+              <label for="prod-photo-input">Fotos (JPG, PNG, WebP ou HEIC — convertidas para WebP 3:4 até 800 KB sem EXIF)</label>
               <input type="file" id="prod-photo-input" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" multiple />
               <div id="photo-conversion-info" class="conversion-info"></div>
               <div id="photo-preview-grid" class="photo-preview-grid"></div>
@@ -185,8 +225,8 @@
         <section id="view-categories" class="admin-view" hidden>
           <div class="view-header">
             <div>
-              <h2>Categorias do Catálogo</h2>
-              <p>Organize as faixas horizontais exibidas no catálogo público.</p>
+              <h2>Categorias</h2>
+              <p>Cadastre as categorias exibidas no catálogo público quando houver peças ativas.</p>
             </div>
           </div>
 
@@ -194,11 +234,11 @@
             <div class="form-grid-2">
               <div class="field-group">
                 <label for="cat-name">Nome da categoria</label>
-                <input type="text" id="cat-name" required maxlength="60" placeholder="Ex.: Importados Femininos" />
+                <input type="text" id="cat-name" required maxlength="60" placeholder="Nome da categoria" />
               </div>
               <div class="field-group">
-                <label for="cat-subtitle">Subtítulo (centralizado no catálogo)</label>
-                <input type="text" id="cat-subtitle" maxlength="140" placeholder="Ex.: Fragrâncias marcantes para todas as ocasiões" />
+                <label for="cat-subtitle">Subtítulo (opcional)</label>
+                <input type="text" id="cat-subtitle" maxlength="140" placeholder="Descrição breve" />
               </div>
             </div>
             <button type="submit" class="btn-shiny"><span>Criar categoria</span></button>
@@ -207,31 +247,39 @@
           <div id="categories-table-wrap" class="categories-cards"></div>
         </section>
 
-        <!-- View: Segurança & Frete -->
+        <!-- View: Configurações -->
         <section id="view-security" class="admin-view" hidden>
           <div class="view-header">
             <div>
-              <h2>Segurança e Configurações</h2>
-              <p>Senha definitiva salva exclusivamente em hash Argon2id no banco D1.</p>
+              <h2>Configurações</h2>
+              <p>CEP de origem dos Correios e alteração de senha no banco D1.</p>
             </div>
           </div>
 
-          <div class="panel-box" id="shipping-status-card"></div>
+          <form id="settings-form" class="admin-form panel-box">
+            <h3>CEP de origem para frete</h3>
+            <div class="field-group">
+              <label for="cfg-cep-origem">CEP de origem (8 dígitos; se vazio, o frete direciona ao WhatsApp)</label>
+              <input type="text" id="cfg-cep-origem" inputmode="numeric" maxlength="9" placeholder="00000-000" />
+            </div>
+            <p id="settings-msg" class="conversion-info"></p>
+            <button type="submit" class="btn-shiny"><span>Salvar CEP de origem</span></button>
+          </form>
 
           <form id="password-form" class="admin-form panel-box">
-            <h3>Alterar senha do administrador</h3>
+            <h3>Alterar senha do dono</h3>
             <div class="form-grid-2">
               <div class="field-group">
                 <label for="pwd-current">Senha atual</label>
                 <input type="password" id="pwd-current" required />
               </div>
               <div class="field-group">
-                <label for="pwd-new">Nova senha definitiva (mínimo 10 caracteres)</label>
-                <input type="password" id="pwd-new" required minlength="10" />
+                <label for="pwd-new">Nova senha (mín. 12 caracteres, letras, números e símbolos)</label>
+                <input type="password" id="pwd-new" required minlength="12" />
               </div>
             </div>
             <p id="pwd-msg" class="conversion-info"></p>
-            <button type="submit" class="btn-shiny"><span>Atualizar senha Argon2id</span></button>
+            <button type="submit" class="btn-shiny"><span>Atualizar senha</span></button>
           </form>
         </section>
       </main>

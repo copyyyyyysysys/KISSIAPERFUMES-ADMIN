@@ -3,18 +3,46 @@ import { z } from 'zod';
 const cleanString = (min: number, max: number) =>
   z.string().trim().min(min).max(max);
 
+export const StrongPasswordSchema = z
+  .string()
+  .min(12)
+  .max(200)
+  .refine((v) => /[a-zA-Z]/.test(v), 'Deve conter letras')
+  .refine((v) => /\d/.test(v), 'Deve conter números')
+  .refine((v) => /[^a-zA-Z0-9\s]/.test(v), 'Deve conter símbolos');
+
+export const SetupSchema = z
+  .object({
+    email: z.string().trim().email().max(180),
+    password: StrongPasswordSchema,
+    confirmPassword: z.string().min(12).max(200),
+  })
+  .strict()
+  .refine((d) => d.password === d.confirmPassword, {
+    message: 'As senhas não conferem.',
+    path: ['confirmPassword'],
+  });
+
 export const LoginSchema = z
   .object({
     email: z.string().trim().email().max(180),
-    password: z.string().min(4).max(200),
-    turnstileToken: z.string().trim().max(4096).optional(),
+    password: z.string().min(1).max(200),
   })
   .strict();
 
 export const ChangePasswordSchema = z
   .object({
-    currentPassword: z.string().min(4).max(200),
-    newPassword: z.string().min(10).max(200),
+    currentPassword: z.string().min(1).max(200),
+    newPassword: StrongPasswordSchema,
+  })
+  .strict();
+
+export const SettingsSchema = z
+  .object({
+    cepOrigem: z
+      .string()
+      .transform((v) => v.replace(/\D/g, ''))
+      .refine((v) => v === '' || /^\d{8}$/.test(v), 'CEP inválido.'),
   })
   .strict();
 
