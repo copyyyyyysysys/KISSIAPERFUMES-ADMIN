@@ -16,6 +16,7 @@ import type {
 } from './types';
 import {
   CartQuoteSchema,
+  CategoryDeleteSchema,
   CategoryReorderSchema,
   CategorySchema,
   CategoryUpdateSchema,
@@ -855,6 +856,16 @@ export default {
           return jsonResponse({ error: 'Dados da categoria inválidos.' }, 400, request, env, { allowAdmin: true });
         }
 
+        const existingName = await env.DB
+          .prepare('SELECT id FROM categories WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))')
+          .bind(parsed.data.name)
+          .first<{ id: string }>();
+        if (existingName) {
+          return jsonResponse({ error: 'Já existe uma categoria com este nome.' }, 409, request, env, {
+            allowAdmin: true,
+          });
+        }
+
         const id = `cat-${randomHex(6)}`;
         const slug = `${slugify(parsed.data.name)}-${randomHex(2)}`;
         const now = Date.now();
@@ -905,7 +916,7 @@ export default {
         return jsonResponse({ ok: true }, 200, request, env, { allowAdmin: true });
       }
 
-      // Update Category Order / Principal Flag
+      // Update Category (Edit name/subtitle, active visibility, order, or principal flag)
       if (method === 'PATCH' && path.startsWith('/api/admin/categories/')) {
         const catId = path.slice('/api/admin/categories/'.length).trim();
         if (!/^[a-zA-Z0-9_-]{4,64}$/.test(catId)) {
@@ -917,10 +928,47 @@ export default {
         const raw = await parseJsonBody(request);
         const parsed = CategoryUpdateSchema.safeParse(raw);
         if (!parsed.success) {
-          return jsonResponse({ error: 'Dados inválidos.' }, 400, request, env, { allowAdmin: true });
+          return jsonResponse({ error: 'Não foi possível salvar a categoria.' }, 400, request, env, {
+            allowAdmin: true,
+          });
+        }
+
+        const currentCat = await env.DB
+          .prepare('SELECT id FROM categories WHERE id = ?')
+          .bind(catId)
+          .first<{ id: string }>();
+        if (!currentCat) {
+          return jsonResponse({ error: 'Categoria não encontrada.' }, 404, request, env, { allowAdmin: true });
         }
 
         const now = Date.now();
+        if (typeof parsed.data.name === 'string') {
+          const dup = await env.DB
+            .prepare('SELECT id FROM categories WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND id != ?')
+            .bind(parsed.data.name, catId)
+            .first<{ id: string }>();
+          if (dup) {
+            return jsonResponse({ error: 'Já existe uma categoria com este nome.' }, 409, request, env, {
+              allowAdmin: true,
+            });
+          }
+          await env.DB
+            .prepare('UPDATE categories SET name = ?, updated_at = ? WHERE id = ?')
+            .bind(parsed.data.name, now, catId)
+            .run();
+        }
+        if (typeof parsed.data.subtitle === 'string') {
+          await env.DB
+            .prepare('UPDATE categories SET subtitle = ?, updated_at = ? WHERE id = ?')
+            .bind(parsed.data.subtitle, now, catId)
+            .run();
+        }
+        if (typeof parsed.data.active === 'boolean') {
+          await env.DB
+            .prepare('UPDATE categories SET active = ?, updated_at = ? WHERE id = ?')
+            .bind(parsed.data.active ? 1 : 0, now, catId)
+            .run();
+        }
         if (parsed.data.isFeatured === true) {
           await env.DB.prepare('UPDATE categories SET is_featured = 0, updated_at = ?').bind(now).run();
         }
@@ -938,6 +986,126 @@ export default {
         }
 
         await recordAudit(env.DB, 'category_updated', catId, getClientIp(request));
+        return jsonResponse({ ok: true }, 200, request, env, { allowAdmin: true });
+      }
+
+      // Delete Category (transactional move of products to targetCategoryId, double confirmation)
+      if (method === 'DELETE' && path.startsWith('/api/admin/categories/')) {
+        const catId = path.slice('/api/admin/categories/'.length).trim();
+        if (!/^[a-zA-Z0-9_-]{4,64}$/.test(catId)) {
+          return jsonResponse({ error: 'Categoria inválida.' }, 400, request, env, { allowAdmin: true });
+        }
+        const auth = await requireAdminWrite(request, env);
+        if (auth instanceof Response) return auth;
+
+        const raw = await parseJsonBody(request);
+        const parsed = CategoryDeleteSchema.safeParse(raw);
+        if (!parsed.success) {
+          return jsonResponse({ error: 'Confirmação obrigatória.' }, 400, request, env, { allowAdmin: true });
+        }
+
+        const cat = await env.DB
+          .prepare('SELECT id, name FROM categories WHERE id = ?')
+          .bind(catId)
+          .first<{ id: string; name: string }>();
+        if (!cat) {
+          return jsonResponse({ error: 'Categoria não encontrada.' }, 404, request, env, { allowAdmin: true });
+        }
+
+        if (cat.name.trim() !== parsed.data.confirmName.trim()) {
+          return jsonResponse(
+            { error: 'O nome digitado não corresponde ao nome da categoria.' },
+            400,
+            request,
+            env,
+            { allowAdmin: true }
+          );
+        }
+
+        const countRow = await env.DB
+          .prepare('SELECT COUNT(*) as total FROM products WHERE category_id = ?')
+          .bind(catId)
+          .first<{ total: number }>();
+        const productCount = countRow?.total || 0;
+
+        if (productCount === 0) {
+          await env.DB
+            .prepare('DELETE FROM categories WHERE id = ? AND NOT EXISTS (SELECT 1 FROM products WHERE category_id = ?)')
+            .bind(catId, catId)
+            .run();
+          await recordAudit(env.DB, 'category_deleted', catId, getClientIp(request));
+          return jsonResponse({ ok: true }, 200, request, env, { allowAdmin: true });
+        }
+
+        const otherCountRow = await env.DB
+          .prepare('SELECT COUNT(*) as total FROM categories WHERE id != ?')
+          .bind(catId)
+          .first<{ total: number }>();
+        if ((otherCountRow?.total || 0) === 0) {
+          return jsonResponse(
+            { error: 'Crie outra categoria antes de excluir esta, para que os produtos tenham para onde ir.' },
+            400,
+            request,
+            env,
+            { allowAdmin: true }
+          );
+        }
+
+        const targetId = parsed.data.targetCategoryId;
+        if (!targetId || targetId === catId) {
+          return jsonResponse(
+            { error: 'Selecione uma categoria de destino para mover os produtos.' },
+            400,
+            request,
+            env,
+            { allowAdmin: true }
+          );
+        }
+
+        const targetCat = await env.DB
+          .prepare('SELECT id FROM categories WHERE id = ?')
+          .bind(targetId)
+          .first<{ id: string }>();
+        if (!targetCat) {
+          return jsonResponse({ error: 'Categoria de destino não encontrada.' }, 404, request, env, {
+            allowAdmin: true,
+          });
+        }
+
+        const [targetFeatRow, targetMaxOrderRow] = await Promise.all([
+          env.DB
+            .prepare('SELECT COUNT(*) as total FROM products WHERE category_id = ? AND is_featured = 1')
+            .bind(targetId)
+            .first<{ total: number }>(),
+          env.DB
+            .prepare('SELECT COALESCE(MAX(sort_order), 0) as max_order FROM products WHERE category_id = ?')
+            .bind(targetId)
+            .first<{ max_order: number }>(),
+        ]);
+
+        const now = Date.now();
+        const offsetOrder = (targetMaxOrderRow?.max_order || 0) + 1;
+        const batchStmts: D1PreparedStatement[] = [];
+
+        if ((targetFeatRow?.total || 0) > 0) {
+          batchStmts.push(
+            env.DB
+              .prepare('UPDATE products SET is_featured = 0, updated_at = ? WHERE category_id = ?')
+              .bind(now, catId)
+          );
+        }
+
+        batchStmts.push(
+          env.DB
+            .prepare(
+              'UPDATE products SET category_id = ?, sort_order = sort_order + ?, updated_at = ? WHERE category_id = ?'
+            )
+            .bind(targetId, offsetOrder, now, catId),
+          env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(catId)
+        );
+
+        await env.DB.batch(batchStmts);
+        await recordAudit(env.DB, 'category_deleted_moved_products', `${catId}->${targetId}`, getClientIp(request));
         return jsonResponse({ ok: true }, 200, request, env, { allowAdmin: true });
       }
 

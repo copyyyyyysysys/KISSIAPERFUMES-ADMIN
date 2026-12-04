@@ -51,6 +51,8 @@ let adminCategories: AdminCategory[] = [];
 let pendingWebpImages: ConvertedWebpResult[] = [];
 let editingExistingImages: ProductImage[] = [];
 let deleteTarget: { id: string; name: string } | null = null;
+let editCatTarget: AdminCategory | null = null;
+let deleteCatTarget: AdminCategory | null = null;
 
 function escapeHtml(value: string): string {
   return value
@@ -257,6 +259,7 @@ function renderAdminCatalog(cepOrigem: string): void {
                 <div>
                   <strong>${escapeHtml(c.name)}</strong>
                   ${c.isFeatured ? '<span class="status-pill" style="margin-left:8px;">Seção principal</span>' : ''}
+                  ${!c.active ? '<span class="status-pill is-inactive" style="margin-left:8px;">Oculta no catálogo</span>' : ''}
                   <p style="margin:4px 0 0;color:var(--white-soft);">${escapeHtml(c.subtitle || 'Sem subtítulo')} · ${c.products.length} peça(s)</p>
                 </div>
                 <div class="category-order-actions">
@@ -267,6 +270,11 @@ function renderAdminCatalog(cepOrigem: string): void {
                   <button type="button" class="btn-outline btn-compact" data-cat-principal="${escapeHtml(c.id)}" data-next-principal="${c.isFeatured ? 'false' : 'true'}">
                     ${c.isFeatured ? 'Remover principal' : 'Seção principal'}
                   </button>
+                  <button type="button" class="btn-outline btn-compact" data-cat-toggle-active="${escapeHtml(c.id)}" data-next-active="${c.active ? 'false' : 'true'}">
+                    ${c.active ? 'Ocultar' : 'Exibir no catálogo'}
+                  </button>
+                  <button type="button" class="btn-outline btn-compact" data-cat-edit="${escapeHtml(c.id)}">Editar</button>
+                  <button type="button" class="btn-outline btn-compact" data-cat-delete="${escapeHtml(c.id)}">Excluir</button>
                 </div>
               </div>
             `
@@ -323,6 +331,78 @@ function renderAdminCatalog(cepOrigem: string): void {
           showBanner(isFeatured ? 'Seção marcada como principal.' : 'Seção principal removida.');
           await loadAdminCatalog();
         }
+      });
+    });
+
+    catCards.querySelectorAll<HTMLButtonElement>('[data-cat-toggle-active]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.catToggleActive!;
+        const active = btn.dataset.nextActive === 'true';
+        const res = await apiFetch(`/api/admin/categories/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ active }),
+        });
+        if (res.ok) {
+          showBanner(active ? 'Categoria visível no catálogo.' : 'Categoria oculta no catálogo público.');
+          await loadAdminCatalog();
+        }
+      });
+    });
+
+    catCards.querySelectorAll<HTMLButtonElement>('[data-cat-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cat = adminCategories.find((c) => c.id === btn.dataset.catEdit);
+        if (!cat) return;
+        editCatTarget = cat;
+        (document.getElementById('edit-cat-name') as HTMLInputElement).value = cat.name;
+        (document.getElementById('edit-cat-subtitle') as HTMLInputElement).value = cat.subtitle || '';
+        document.getElementById('edit-cat-error')!.hidden = true;
+        document.getElementById('edit-category-modal')!.hidden = false;
+      });
+    });
+
+    catCards.querySelectorAll<HTMLButtonElement>('[data-cat-delete]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cat = adminCategories.find((c) => c.id === btn.dataset.catDelete);
+        if (!cat) return;
+        deleteCatTarget = cat;
+
+        const otherCats = adminCategories.filter((c) => c.id !== cat.id);
+        const hasProducts = cat.products.length > 0;
+        const targetWrap = document.getElementById('delete-cat-target-wrap')!;
+        const targetSelect = document.getElementById('delete-cat-target') as HTMLSelectElement;
+        const confirmWrap = document.getElementById('delete-cat-confirm-wrap')!;
+        const confirmBtn = document.getElementById('delete-cat-confirm-btn') as HTMLButtonElement;
+        const errEl = document.getElementById('delete-cat-error')!;
+        const descEl = document.getElementById('delete-cat-desc')!;
+
+        (document.getElementById('delete-cat-confirm-input') as HTMLInputElement).value = '';
+        errEl.hidden = true;
+
+        if (hasProducts && otherCats.length === 0) {
+          targetWrap.hidden = true;
+          confirmWrap.hidden = true;
+          confirmBtn.disabled = true;
+          descEl.textContent = `A categoria "${cat.name}" possui ${cat.products.length} peça(s).`;
+          errEl.textContent = 'Crie outra categoria antes de excluir esta, para que os produtos tenham para onde ir.';
+          errEl.hidden = false;
+        } else if (hasProducts) {
+          targetWrap.hidden = false;
+          confirmWrap.hidden = false;
+          confirmBtn.disabled = false;
+          targetSelect.innerHTML = otherCats
+            .map((o) => `<option value="${escapeHtml(o.id)}">${escapeHtml(o.name)}</option>`)
+            .join('');
+          descEl.textContent = `A categoria "${cat.name}" possui ${cat.products.length} peça(s). Escolha o destino para movê-las antes de confirmar a exclusão.`;
+        } else {
+          targetWrap.hidden = true;
+          confirmWrap.hidden = false;
+          confirmBtn.disabled = false;
+          descEl.textContent = `A categoria "${cat.name}" está vazia. Confirme o nome para excluir.`;
+        }
+
+        document.getElementById('delete-category-modal')!.hidden = false;
       });
     });
   }
@@ -586,9 +666,12 @@ function initDashboardEvents(): void {
   // Create category
   document.getElementById('category-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const errEl = document.getElementById('category-form-error')!;
+    errEl.hidden = true;
     const nameInput = document.getElementById('cat-name') as HTMLInputElement;
     const subInput = document.getElementById('cat-subtitle') as HTMLInputElement;
     const featSelect = document.getElementById('cat-featured') as HTMLSelectElement;
+    const activeSelect = document.getElementById('cat-active') as HTMLSelectElement;
     const res = await apiFetch('/api/admin/categories', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -597,16 +680,99 @@ function initDashboardEvents(): void {
         subtitle: subInput.value.trim(),
         sortOrder: adminCategories.length + 1,
         isFeatured: featSelect.value === 'true',
-        active: true,
+        active: activeSelect.value === 'true',
       }),
     });
     if (res.ok) {
       nameInput.value = '';
       subInput.value = '';
       featSelect.value = 'false';
+      activeSelect.value = 'true';
       await loadAdminCatalog();
       showBanner('Categoria criada.');
+    } else {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      errEl.textContent = data.error || 'Não foi possível criar a categoria.';
+      errEl.hidden = false;
     }
+  });
+
+  // Edit category modal
+  document.getElementById('edit-cat-cancel-btn')?.addEventListener('click', () => {
+    document.getElementById('edit-category-modal')!.hidden = true;
+    editCatTarget = null;
+  });
+
+  document.getElementById('edit-category-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!editCatTarget) return;
+    const errEl = document.getElementById('edit-cat-error')!;
+    errEl.hidden = true;
+
+    const name = (document.getElementById('edit-cat-name') as HTMLInputElement).value.trim();
+    const subtitle = (document.getElementById('edit-cat-subtitle') as HTMLInputElement).value.trim();
+
+    const res = await apiFetch(`/api/admin/categories/${editCatTarget.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, subtitle }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      errEl.textContent = data.error || 'Não foi possível salvar a categoria.';
+      errEl.hidden = false;
+      return;
+    }
+    document.getElementById('edit-category-modal')!.hidden = true;
+    editCatTarget = null;
+    await loadAdminCatalog();
+    showBanner('Categoria atualizada.');
+  });
+
+  // Delete category modal (double confirmation + transactional move)
+  document.getElementById('delete-cat-cancel-btn')?.addEventListener('click', () => {
+    document.getElementById('delete-category-modal')!.hidden = true;
+    deleteCatTarget = null;
+  });
+
+  document.getElementById('delete-cat-confirm-btn')?.addEventListener('click', async () => {
+    if (!deleteCatTarget) return;
+    const errEl = document.getElementById('delete-cat-error')!;
+    errEl.hidden = true;
+
+    const confirmName = (document.getElementById('delete-cat-confirm-input') as HTMLInputElement).value.trim();
+    if (confirmName !== deleteCatTarget.name.trim()) {
+      errEl.textContent = 'O nome digitado não confere exatamente com a categoria.';
+      errEl.hidden = false;
+      return;
+    }
+
+    const payload: { confirmName: string; targetCategoryId?: string } = { confirmName };
+    if (deleteCatTarget.products.length > 0) {
+      const targetId = (document.getElementById('delete-cat-target') as HTMLSelectElement).value;
+      if (!targetId) {
+        errEl.textContent = 'Selecione uma categoria de destino.';
+        errEl.hidden = false;
+        return;
+      }
+      payload.targetCategoryId = targetId;
+    }
+
+    const res = await apiFetch(`/api/admin/categories/${deleteCatTarget.id}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      errEl.textContent = data.error || 'Não foi possível excluir a categoria.';
+      errEl.hidden = false;
+      return;
+    }
+    document.getElementById('delete-category-modal')!.hidden = true;
+    deleteCatTarget = null;
+    await loadAdminCatalog();
+    showBanner('Categoria excluída e produtos preservados.');
   });
 
   // Save CEP de origem inside Admin (stored in D1)

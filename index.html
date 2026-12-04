@@ -283,7 +283,15 @@
                   <option value="true">Sim (exibir no topo)</option>
                 </select>
               </div>
+              <div class="field-group">
+                <label for="cat-active">Exibir no catálogo</label>
+                <select id="cat-active">
+                  <option value="true">Sim</option>
+                  <option value="false">Não (oculta no site)</option>
+                </select>
+              </div>
             </div>
+            <p id="category-form-error" class="form-error" role="alert" hidden></p>
             <button type="submit" class="btn-shiny"><span>Criar categoria</span></button>
           </form>
 
@@ -326,6 +334,49 @@
           </form>
         </section>
       </main>
+    </div>
+
+    <!-- Modal de Edição de Categoria -->
+    <div id="edit-category-modal" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-panel">
+        <h3>Editar Categoria</h3>
+        <form id="edit-category-form" class="admin-form">
+          <div class="field-group">
+            <label for="edit-cat-name">Nome da categoria</label>
+            <input type="text" id="edit-cat-name" required maxlength="60" />
+          </div>
+          <div class="field-group">
+            <label for="edit-cat-subtitle">Subtítulo (opcional)</label>
+            <input type="text" id="edit-cat-subtitle" maxlength="140" />
+          </div>
+          <p id="edit-cat-error" class="form-error" role="alert" hidden></p>
+          <div class="form-actions-row">
+            <button type="submit" class="btn-shiny"><span>Salvar alterações</span></button>
+            <button type="button" class="btn-outline" id="edit-cat-cancel-btn">Cancelar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal de Exclusão de Categoria -->
+    <div id="delete-category-modal" class="modal-backdrop" role="dialog" aria-modal="true" hidden>
+      <div class="modal-panel">
+        <h3>Excluir Categoria</h3>
+        <p id="delete-cat-desc" style="margin:0;color:var(--white-soft);"></p>
+        <div class="field-group" id="delete-cat-target-wrap" hidden>
+          <label for="delete-cat-target">Categoria de destino para mover os produtos (obrigatório)</label>
+          <select id="delete-cat-target"></select>
+        </div>
+        <div class="field-group" id="delete-cat-confirm-wrap">
+          <label for="delete-cat-confirm-input">Digite o nome exato da categoria para confirmar:</label>
+          <input type="text" id="delete-cat-confirm-input" autocomplete="off" />
+        </div>
+        <p id="delete-cat-error" class="form-error" role="alert" hidden></p>
+        <div class="form-actions-row">
+          <button type="button" class="btn-shiny" id="delete-cat-confirm-btn"><span>Confirmar exclusão</span></button>
+          <button type="button" class="btn-outline" id="delete-cat-cancel-btn">Cancelar</button>
+        </div>
+      </div>
     </div>
 
     <!-- Modal de Confirmação Dupla para Exclusão -->

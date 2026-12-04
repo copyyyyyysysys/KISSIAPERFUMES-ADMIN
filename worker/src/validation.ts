@@ -58,8 +58,18 @@ export const CategorySchema = z
 
 export const CategoryUpdateSchema = z
   .object({
+    name: cleanString(2, 60).optional(),
+    subtitle: z.string().trim().max(140).optional(),
+    active: z.boolean().optional(),
     sortOrder: z.number().int().min(0).max(9999).optional(),
     isFeatured: z.boolean().optional(),
+  })
+  .strict();
+
+export const CategoryDeleteSchema = z
+  .object({
+    confirmName: cleanString(2, 60),
+    targetCategoryId: cleanString(2, 80).optional(),
   })
   .strict();
 
