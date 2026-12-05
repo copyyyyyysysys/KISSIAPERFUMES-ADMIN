@@ -44,6 +44,40 @@ function slugify(value: string): string {
     .slice(0, 60);
 }
 
+async function computeProductContentHash(data: {
+  categoryId: string;
+  name: string;
+  brand: string;
+  priceCents: number;
+  sizeType: 'ml' | 'none';
+  sizes: string[];
+  isUnique: boolean;
+  weightGrams: number;
+  lengthCm: number;
+  widthCm: number;
+  heightCm: number;
+  description: string;
+  imageHashes: string[];
+}): Promise<string> {
+  const normText = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
+  const canonical = {
+    categoryId: data.categoryId.trim(),
+    name: normText(data.name),
+    brand: normText(data.brand),
+    priceCents: data.priceCents,
+    sizeType: data.sizeType,
+    sizes: data.sizeType === 'none' ? [] : data.sizes.map((s) => normText(s)).filter(Boolean),
+    isUnique: data.isUnique,
+    weightGrams: data.weightGrams,
+    lengthCm: data.lengthCm,
+    widthCm: data.widthCm,
+    heightCm: data.heightCm,
+    description: normText(data.description),
+    imageHashes: data.imageHashes.map((h) => h.trim().toLowerCase()).filter(Boolean),
+  };
+  return sha256Hex(JSON.stringify(canonical));
+}
+
 function getClientIp(request: Request): string {
   return (
     request.headers.get('CF-Connecting-IP') ||
@@ -1128,47 +1162,138 @@ export default {
           return jsonResponse({ error: 'Categoria não encontrada.' }, 404, request, env, { allowAdmin: true });
         }
 
+        const idempotencyKey = parsed.data.idempotencyKey?.trim();
+        if (idempotencyKey) {
+          const cached = await env.DB
+            .prepare('SELECT response_json FROM idempotency_keys WHERE key = ?')
+            .bind(idempotencyKey)
+            .first<{ response_json: string }>();
+          if (cached) {
+            try {
+              const payload = JSON.parse(cached.response_json) as Record<string, unknown>;
+              return jsonResponse(payload, 201, request, env, { allowAdmin: true });
+            } catch {
+              // Fall through if cached JSON is malformed
+            }
+          }
+        }
+
+        const storedSizes = parsed.data.sizeType === 'none' ? [] : parsed.data.sizes;
+        const contentHash = await computeProductContentHash({
+          categoryId: parsed.data.categoryId,
+          name: parsed.data.name,
+          brand: parsed.data.brand,
+          priceCents: parsed.data.priceCents,
+          sizeType: parsed.data.sizeType,
+          sizes: storedSizes,
+          isUnique: parsed.data.isUnique,
+          weightGrams: parsed.data.weightGrams,
+          lengthCm: parsed.data.lengthCm,
+          widthCm: parsed.data.widthCm,
+          heightCm: parsed.data.heightCm,
+          description: parsed.data.description,
+          imageHashes: parsed.data.imageHashes || [],
+        });
+
+        const existingDup = await env.DB
+          .prepare('SELECT id FROM products WHERE content_hash = ?')
+          .bind(contentHash)
+          .first<{ id: string }>();
+        if (existingDup) {
+          return jsonResponse(
+            {
+              error: 'Este produto já está cadastrado com as mesmas informações.',
+              existingProductId: existingDup.id,
+            },
+            409,
+            request,
+            env,
+            { allowAdmin: true }
+          );
+        }
+
         const id = `prd-${randomHex(8)}`;
         const now = Date.now();
-        const storedSizes = parsed.data.sizeType === 'none' ? [] : parsed.data.sizes;
         if (parsed.data.isFeatured) {
           await env.DB
             .prepare('UPDATE products SET is_featured = 0, updated_at = ? WHERE category_id = ?')
             .bind(now, parsed.data.categoryId)
             .run();
         }
-        await env.DB
-          .prepare(
-            `INSERT INTO products (
-              id, category_id, name, brand, price_cents, size_type, sizes_json,
-              is_unique, is_featured, weight_grams, length_cm, width_cm, height_cm, description,
-              active, sort_order, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            id,
-            parsed.data.categoryId,
-            parsed.data.name,
-            parsed.data.brand,
-            parsed.data.priceCents,
-            parsed.data.sizeType,
-            JSON.stringify(storedSizes),
-            parsed.data.isUnique ? 1 : 0,
-            parsed.data.isFeatured ? 1 : 0,
-            parsed.data.weightGrams,
-            parsed.data.lengthCm,
-            parsed.data.widthCm,
-            parsed.data.heightCm,
-            parsed.data.description,
-            parsed.data.active ? 1 : 0,
-            parsed.data.sortOrder,
-            now,
-            now
-          )
-          .run();
+        try {
+          await env.DB
+            .prepare(
+              `INSERT INTO products (
+                id, category_id, name, brand, price_cents, size_type, sizes_json,
+                is_unique, is_featured, weight_grams, length_cm, width_cm, height_cm, description,
+                active, sort_order, content_hash, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              id,
+              parsed.data.categoryId,
+              parsed.data.name,
+              parsed.data.brand,
+              parsed.data.priceCents,
+              parsed.data.sizeType,
+              JSON.stringify(storedSizes),
+              parsed.data.isUnique ? 1 : 0,
+              parsed.data.isFeatured ? 1 : 0,
+              parsed.data.weightGrams,
+              parsed.data.lengthCm,
+              parsed.data.widthCm,
+              parsed.data.heightCm,
+              parsed.data.description,
+              parsed.data.active ? 1 : 0,
+              parsed.data.sortOrder,
+              contentHash,
+              now,
+              now
+            )
+            .run();
+        } catch (insertErr) {
+          const msg = insertErr instanceof Error ? insertErr.message : '';
+          if (msg.includes('UNIQUE constraint failed')) {
+            if (idempotencyKey) {
+              const cached = await env.DB
+                .prepare('SELECT response_json FROM idempotency_keys WHERE key = ?')
+                .bind(idempotencyKey)
+                .first<{ response_json: string }>();
+              if (cached) {
+                const payload = JSON.parse(cached.response_json) as Record<string, unknown>;
+                return jsonResponse(payload, 201, request, env, { allowAdmin: true });
+              }
+            }
+            const raceDup = await env.DB
+              .prepare('SELECT id FROM products WHERE content_hash = ?')
+              .bind(contentHash)
+              .first<{ id: string }>();
+            return jsonResponse(
+              {
+                error: 'Este produto já está cadastrado com as mesmas informações.',
+                existingProductId: raceDup?.id,
+              },
+              409,
+              request,
+              env,
+              { allowAdmin: true }
+            );
+          }
+          throw insertErr;
+        }
+
+        const responsePayload = { id };
+        if (idempotencyKey) {
+          await env.DB
+            .prepare(
+              'INSERT OR IGNORE INTO idempotency_keys (key, product_id, response_json, created_at) VALUES (?, ?, ?, ?)'
+            )
+            .bind(idempotencyKey, id, JSON.stringify(responsePayload), now)
+            .run();
+        }
 
         await recordAudit(env.DB, 'product_created', id, getClientIp(request));
-        return jsonResponse({ id }, 201, request, env, { allowAdmin: true });
+        return jsonResponse(responsePayload, 201, request, env, { allowAdmin: true });
       }
 
       // Update Product
@@ -1188,6 +1313,39 @@ export default {
 
         const now = Date.now();
         const storedSizes = parsed.data.sizeType === 'none' ? [] : parsed.data.sizes;
+        const contentHash = await computeProductContentHash({
+          categoryId: parsed.data.categoryId,
+          name: parsed.data.name,
+          brand: parsed.data.brand,
+          priceCents: parsed.data.priceCents,
+          sizeType: parsed.data.sizeType,
+          sizes: storedSizes,
+          isUnique: parsed.data.isUnique,
+          weightGrams: parsed.data.weightGrams,
+          lengthCm: parsed.data.lengthCm,
+          widthCm: parsed.data.widthCm,
+          heightCm: parsed.data.heightCm,
+          description: parsed.data.description,
+          imageHashes: parsed.data.imageHashes || [],
+        });
+
+        const existingDup = await env.DB
+          .prepare('SELECT id FROM products WHERE content_hash = ? AND id != ?')
+          .bind(contentHash, productId)
+          .first<{ id: string }>();
+        if (existingDup) {
+          return jsonResponse(
+            {
+              error: 'Este produto já está cadastrado com as mesmas informações.',
+              existingProductId: existingDup.id,
+            },
+            409,
+            request,
+            env,
+            { allowAdmin: true }
+          );
+        }
+
         if (parsed.data.isFeatured) {
           await env.DB
             .prepare('UPDATE products SET is_featured = 0, updated_at = ? WHERE category_id = ? AND id != ?')
@@ -1200,7 +1358,7 @@ export default {
             `UPDATE products SET
               category_id = ?, name = ?, brand = ?, price_cents = ?, size_type = ?, sizes_json = ?,
               is_unique = ?, is_featured = ?, weight_grams = ?, length_cm = ?, width_cm = ?, height_cm = ?,
-              description = ?, active = ?, sort_order = ?, updated_at = ?
+              description = ?, active = ?, sort_order = ?, content_hash = ?, updated_at = ?
              WHERE id = ?`
           )
           .bind(
@@ -1219,6 +1377,7 @@ export default {
             parsed.data.description,
             parsed.data.active ? 1 : 0,
             parsed.data.sortOrder,
+            contentHash,
             now,
             productId
           )
@@ -1330,9 +1489,11 @@ export default {
         let sanitized;
         try {
           sanitized = validateAndSanitizeWebp(rawBytes);
-        } catch {
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : 'UNKNOWN_WEBP_ERROR';
+          console.error('image_upload_invalid', { productId, reason, byteLength: rawBytes.byteLength });
           return jsonResponse(
-            { error: 'Imagem inválida. Envie um arquivo WebP válido de até 800 KB.' },
+            { error: 'Não foi possível salvar a foto. Tente outra imagem ou reduza o arquivo.' },
             400,
             request,
             env,

@@ -7,9 +7,11 @@ export interface ConvertedWebpResult {
   height: number;
   ratioLabel: string;
   previewUrl: string;
+  sha256: string;
 }
 
-const MAX_BYTES = 800 * 1024;
+const MAX_INPUT_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_OUTPUT_BYTES = 800 * 1024; // 800 KB
 
 function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -21,7 +23,7 @@ function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('Não foi possível ler a imagem.'));
+      reject(new Error('Não foi possível ler a imagem selecionada.'));
     };
     img.src = url;
   });
@@ -40,11 +42,21 @@ function canvasToWebpBlob(canvas: HTMLCanvasElement, quality: number): Promise<B
   });
 }
 
+async function computeBlobSha256(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /**
- * Converts JPG, PNG, WebP, or HEIC (iPhone) in the browser to a fixed 3:4
- * EXIF-free WebP image under 800 KB, iteratively reducing quality or size.
+ * Accepts JPG, PNG, WebP, or HEIC (iPhone) up to 25 MB, crops to fixed 3:4,
+ * strips EXIF via canvas re-encode, and compresses to WebP <= 800 KB.
  */
 export async function convertFileToFixedWebp(file: File): Promise<ConvertedWebpResult> {
+  if (file.size > MAX_INPUT_BYTES) {
+    throw new Error('O arquivo selecionado ultrapassa o limite de 25 MB.');
+  }
+
   const lowerName = file.name.toLowerCase();
   const isHeic =
     file.type === 'image/heic' ||
@@ -79,8 +91,9 @@ export async function convertFileToFixedWebp(file: File): Promise<ConvertedWebpR
     { w: 900, h: 1200 },
     { w: 750, h: 1000 },
     { w: 600, h: 800 },
+    { w: 480, h: 640 },
   ];
-  const qualitySteps = [0.86, 0.76, 0.66, 0.56, 0.46];
+  const qualitySteps = [0.84, 0.74, 0.64, 0.54, 0.44, 0.36];
 
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
@@ -94,7 +107,8 @@ export async function convertFileToFixedWebp(file: File): Promise<ConvertedWebpR
 
     for (const q of qualitySteps) {
       const webpBlob = await canvasToWebpBlob(canvas, q);
-      if (webpBlob.size <= MAX_BYTES) {
+      if (webpBlob.size <= MAX_OUTPUT_BYTES && webpBlob.type === 'image/webp') {
+        const sha256 = await computeBlobSha256(webpBlob);
         return {
           blob: webpBlob,
           byteSize: webpBlob.size,
@@ -102,6 +116,7 @@ export async function convertFileToFixedWebp(file: File): Promise<ConvertedWebpR
           height: dim.h,
           ratioLabel: '3:4',
           previewUrl: URL.createObjectURL(webpBlob),
+          sha256,
         };
       }
     }

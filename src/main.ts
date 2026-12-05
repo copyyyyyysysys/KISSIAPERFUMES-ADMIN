@@ -53,6 +53,15 @@ let editingExistingImages: ProductImage[] = [];
 let deleteTarget: { id: string; name: string } | null = null;
 let editCatTarget: AdminCategory | null = null;
 let deleteCatTarget: AdminCategory | null = null;
+let isSavingProduct = false;
+let currentIdempotencyKey = '';
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -200,7 +209,10 @@ function resetProductForm(): void {
   (document.getElementById('prod-photo-input') as HTMLInputElement).value = '';
   document.getElementById('product-form-title')!.textContent = 'Cadastrar Novo Perfume';
   document.getElementById('photo-conversion-info')!.textContent = '';
-  document.getElementById('product-form-error')!.hidden = true;
+  const formErrEl = document.getElementById('product-form-error')!;
+  formErrEl.innerHTML = '';
+  formErrEl.hidden = true;
+  currentIdempotencyKey = generateIdempotencyKey();
   pendingWebpImages = [];
   editingExistingImages = [];
   renderPhotoPreviews();
@@ -580,11 +592,17 @@ function initDashboardEvents(): void {
   });
 
   document.getElementById('prod-size-type')?.addEventListener('change', syncSizeTypeInput);
+  document.getElementById('product-form')?.addEventListener('input', () => {
+    currentIdempotencyKey = generateIdempotencyKey();
+  });
 
   // Save product + upload WebP binaries to D1 BLOB
   document.getElementById('product-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    if (isSavingProduct) return;
+
     const errEl = document.getElementById('product-form-error')!;
+    errEl.innerHTML = '';
     errEl.hidden = true;
 
     const id = (document.getElementById('prod-id') as HTMLInputElement).value.trim();
@@ -610,57 +628,101 @@ function initDashboardEvents(): void {
       return;
     }
 
-    const payload = {
-      categoryId,
-      name: (document.getElementById('prod-name') as HTMLInputElement).value.trim(),
-      brand: (document.getElementById('prod-brand') as HTMLInputElement).value.trim(),
-      priceCents,
-      sizeType,
-      sizes,
-      isUnique: (document.getElementById('prod-is-unique') as HTMLSelectElement).value === 'true',
-      isFeatured: (document.getElementById('prod-is-featured') as HTMLSelectElement).value === 'true',
-      weightGrams: Number((document.getElementById('prod-weight') as HTMLInputElement).value),
-      lengthCm: Number((document.getElementById('prod-length') as HTMLInputElement).value),
-      widthCm: Number((document.getElementById('prod-width') as HTMLInputElement).value),
-      heightCm: Number((document.getElementById('prod-height') as HTMLInputElement).value),
-      description: (document.getElementById('prod-description') as HTMLTextAreaElement).value.trim(),
-      active: (document.getElementById('prod-active') as HTMLSelectElement).value === 'true',
-      sortOrder: Math.max(0, Number((document.getElementById('prod-sort-order') as HTMLInputElement).value || 0)),
-    };
+    const saveBtn = document.getElementById('save-product-btn') as HTMLButtonElement | null;
+    const saveBtnSpan = saveBtn?.querySelector('span');
+    isSavingProduct = true;
+    if (saveBtn) saveBtn.disabled = true;
+    if (saveBtnSpan) saveBtnSpan.textContent = 'Salvando...';
 
-    const res = await apiFetch(id ? `/api/admin/products/${id}` : '/api/admin/products', {
-      method: id ? 'PUT' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    try {
+      if (!currentIdempotencyKey) {
+        currentIdempotencyKey = generateIdempotencyKey();
+      }
 
-    if (!res.ok) {
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      errEl.textContent = data.error || 'Erro ao salvar peça.';
-      errEl.hidden = false;
-      return;
-    }
+      const payload = {
+        categoryId,
+        name: (document.getElementById('prod-name') as HTMLInputElement).value.trim(),
+        brand: (document.getElementById('prod-brand') as HTMLInputElement).value.trim(),
+        priceCents,
+        sizeType,
+        sizes,
+        isUnique: (document.getElementById('prod-is-unique') as HTMLSelectElement).value === 'true',
+        isFeatured: (document.getElementById('prod-is-featured') as HTMLSelectElement).value === 'true',
+        weightGrams: Number((document.getElementById('prod-weight') as HTMLInputElement).value),
+        lengthCm: Number((document.getElementById('prod-length') as HTMLInputElement).value),
+        widthCm: Number((document.getElementById('prod-width') as HTMLInputElement).value),
+        heightCm: Number((document.getElementById('prod-height') as HTMLInputElement).value),
+        description: (document.getElementById('prod-description') as HTMLTextAreaElement).value.trim(),
+        active: (document.getElementById('prod-active') as HTMLSelectElement).value === 'true',
+        sortOrder: Math.max(0, Number((document.getElementById('prod-sort-order') as HTMLInputElement).value || 0)),
+        idempotencyKey: id ? undefined : currentIdempotencyKey,
+        imageHashes: pendingWebpImages.map((img) => img.sha256),
+      };
 
-    const savedId = id || ((await res.json()) as { id: string }).id;
-
-    for (const img of pendingWebpImages) {
-      const uploadRes = await apiFetch(`/api/admin/products/${savedId}/images`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'image/webp' },
-        body: img.blob,
+      const res = await apiFetch(id ? `/api/admin/products/${id}` : '/api/admin/products', {
+        method: id ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       });
-      if (!uploadRes.ok) {
-        const upErr = (await uploadRes.json().catch(() => ({}))) as { error?: string };
-        errEl.textContent = upErr.error || 'Peça salva, mas houve erro ao enviar uma foto.';
+
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string; existingProductId?: string };
+        errEl.textContent = data.error || 'Erro ao salvar peça.';
+        if (res.status === 409 && data.existingProductId) {
+          const existingId = data.existingProductId;
+          const goBtn = document.createElement('button');
+          goBtn.type = 'button';
+          goBtn.className = 'btn-outline btn-compact';
+          goBtn.style.marginLeft = '10px';
+          goBtn.textContent = 'Ir para a peça existente';
+          goBtn.addEventListener('click', () => {
+            const existingProduct = adminCategories.flatMap((c) => c.products).find((p) => p.id === existingId);
+            if (existingProduct) {
+              startEditProduct(existingProduct);
+            } else {
+              switchView('catalog');
+            }
+          });
+          errEl.appendChild(goBtn);
+        }
         errEl.hidden = false;
         return;
       }
-    }
 
-    pendingWebpImages = [];
-    await loadAdminCatalog();
-    switchView('catalog');
-    showBanner('Peça salva com sucesso no banco D1.');
+      const savedId = id || ((await res.json()) as { id: string }).id;
+      if (!id) {
+        (document.getElementById('prod-id') as HTMLInputElement).value = savedId;
+      }
+
+      for (let i = 0; i < pendingWebpImages.length; i++) {
+        const img = pendingWebpImages[i];
+        const binary = new Uint8Array(await img.blob.arrayBuffer());
+        const uploadRes = await apiFetch(`/api/admin/products/${savedId}/images`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'image/webp' },
+          body: binary,
+        });
+        if (!uploadRes.ok) {
+          const upErr = (await uploadRes.json().catch(() => ({}))) as { error?: string };
+          pendingWebpImages = pendingWebpImages.slice(i);
+          renderPhotoPreviews();
+          await loadAdminCatalog();
+          errEl.textContent = upErr.error || 'Não foi possível salvar a foto. Tente outra imagem ou reduza o arquivo.';
+          errEl.hidden = false;
+          return;
+        }
+      }
+
+      pendingWebpImages = [];
+      currentIdempotencyKey = generateIdempotencyKey();
+      await loadAdminCatalog();
+      switchView('catalog');
+      showBanner('Peça salva com sucesso no banco D1.');
+    } finally {
+      isSavingProduct = false;
+      if (saveBtn) saveBtn.disabled = false;
+      if (saveBtnSpan) saveBtnSpan.textContent = 'Salvar peça';
+    }
   });
 
   // Create category

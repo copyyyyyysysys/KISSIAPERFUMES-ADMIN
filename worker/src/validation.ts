@@ -96,6 +96,8 @@ export const ProductSchema = z
     description: z.string().trim().max(400).default(''),
     active: z.boolean().default(true),
     sortOrder: z.number().int().min(0).max(9999).default(0),
+    idempotencyKey: z.string().trim().min(8).max(120).optional(),
+    imageHashes: z.array(z.string().trim().min(16).max(128)).max(5).default([]),
   })
   .strict()
   .refine((d) => d.sizeType === 'none' || d.sizes.length >= 1, {

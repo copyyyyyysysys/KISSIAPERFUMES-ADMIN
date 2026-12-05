@@ -34,7 +34,7 @@ export interface SanitizedWebp {
 
 /**
  * Validates WebP magic bytes and RIFF chunk structure, strips EXIF/XMP/ICCP
- * metadata chunks, and rebuilds a canonical WebP binary buffer.
+ * metadata chunks, and rebuilds a canonical WebP binary buffer up to 800 KB.
  */
 export function validateAndSanitizeWebp(input: Uint8Array): SanitizedWebp {
   if (input.byteLength < 20 || input.byteLength > MAX_WEBP_BYTES) {
@@ -45,11 +45,11 @@ export function validateAndSanitizeWebp(input: Uint8Array): SanitizedWebp {
   }
 
   const declaredSize = readUint32LE(input, 4);
-  if (declaredSize + 8 > input.byteLength || declaredSize < 12) {
+  if (declaredSize < 12 || declaredSize + 8 > input.byteLength + 1) {
     throw new Error('INVALID_WEBP_STRUCTURE');
   }
 
-  const endLimit = declaredSize + 8;
+  const endLimit = Math.min(input.byteLength, declaredSize + 8);
   let offset = 12;
   let width = 0;
   let height = 0;
@@ -68,7 +68,6 @@ export function validateAndSanitizeWebp(input: Uint8Array): SanitizedWebp {
       const payload = input.slice(payloadStart, payloadEnd);
 
       if (chunkId === 'VP8X' && payload.byteLength >= 10) {
-        // Clear ICCP (0x20), EXIF (0x08), XMP (0x04) metadata flags
         payload[0] = payload[0] & ~(0x20 | 0x08 | 0x04);
         width = readUint24LE(payload, 4) + 1;
         height = readUint24LE(payload, 7) + 1;

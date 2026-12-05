@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS products (
   description TEXT NOT NULL DEFAULT '',
   active INTEGER NOT NULL DEFAULT 1,
   sort_order INTEGER NOT NULL DEFAULT 0,
+  content_hash TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE RESTRICT
@@ -34,6 +35,17 @@ CREATE TABLE IF NOT EXISTS products (
 
 CREATE INDEX IF NOT EXISTS idx_products_category_active
   ON products(category_id, active, is_featured, sort_order);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_products_content_hash
+  ON products(content_hash)
+  WHERE content_hash IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  key TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL,
+  response_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS product_images (
   id TEXT PRIMARY KEY,
